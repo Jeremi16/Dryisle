@@ -20,7 +20,7 @@ pub const GUARD_ARGUMENT: &str = "--agy-guard";
 /// agy may only search and read the web: its own settings may let it run anything unasked.
 pub fn hooks(program: &str) -> String {
     let program = if program.is_empty() {
-        "isle.exe"
+        "dryisle.exe"
     } else {
         program
     };
@@ -363,9 +363,9 @@ mod tests {
                 .unwrap()
                 .to_owned()
         };
-        assert_eq!(command("isle.exe"), "isle.exe --agy-guard");
+        assert_eq!(command("dryisle.exe"), "dryisle.exe --agy-guard");
         assert_eq!(command("isle (2).exe"), "\"isle (2).exe\" --agy-guard");
-        assert_eq!(command(""), "isle.exe --agy-guard");
+        assert_eq!(command(""), "dryisle.exe --agy-guard");
         let decide = |input: &str| {
             serde_json::from_str::<Value>(guard(input)).unwrap()["decision"]
                 .as_str()

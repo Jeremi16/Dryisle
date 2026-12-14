@@ -104,7 +104,7 @@ impl Space {
         if self.hwnd.is_none() {
             unsafe {
                 let instance = GetModuleHandleW(None).ok()?;
-                let class = w!("IsleSpace");
+                let class = w!("DryisleSpace");
                 let wc = WNDCLASSEXW {
                     cbSize: size_of::<WNDCLASSEXW>() as u32,
                     lpfnWndProc: Some(space_proc),

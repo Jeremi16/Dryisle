@@ -2559,11 +2559,11 @@ const ABOUT: [(&str, Option<&str>); 4] = [
     ),
     (
         "Source code on GitHub",
-        Some("https://github.com/zickrian/isle"),
+        Some("https://github.com/Jeremi16/Dryisle"),
     ),
     (
         "Report a problem",
-        Some("https://github.com/zickrian/isle/issues"),
+        Some("https://github.com/Jeremi16/Dryisle/issues"),
     ),
 ];
 

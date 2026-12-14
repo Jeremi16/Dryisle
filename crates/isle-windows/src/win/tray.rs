@@ -148,7 +148,7 @@ pub fn menu(
                     text,
                 );
             };
-            item(menu, 1, w!("Open Isle"), false);
+            item(menu, 1, w!("Open Dryisle"), false);
             item(menu, 2, w!("Settings\u{2026}"), false);
             if let Some(version) = update {
                 let _ = AppendMenuW(
@@ -177,7 +177,7 @@ pub fn menu(
             );
             item(menu, 42, w!("Start with Windows"), starts_with_windows);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            item(menu, 99, w!("Quit Isle"), false);
+            item(menu, 99, w!("Quit Dryisle"), false);
             let at = at.unwrap_or_else(|| {
                 let mut at = POINT::default();
                 let _ = GetCursorPos(&mut at);
@@ -244,7 +244,7 @@ pub fn starts_with_windows() -> bool {
         RegGetValueW(
             HKEY_CURRENT_USER,
             RUN,
-            w!("Isle"),
+            w!("Dryisle"),
             windows::Win32::System::Registry::RRF_RT_REG_SZ,
             None,
             None,
@@ -268,7 +268,7 @@ fn startup_off() -> bool {
         RegGetValueW(
             HKEY_CURRENT_USER,
             STARTUP_APPROVED,
-            w!("Isle"),
+            w!("Dryisle"),
             RRF_RT_REG_BINARY,
             None,
             Some(state.as_mut_ptr().cast()),
@@ -296,7 +296,7 @@ pub fn set_starts_with_windows(on: bool) {
             )
             .is_ok()
             {
-                let _ = RegDeleteValueW(approved, w!("Isle"));
+                let _ = RegDeleteValueW(approved, w!("Dryisle"));
                 let _ = RegCloseKey(approved);
             }
         }
@@ -310,9 +310,9 @@ pub fn set_starts_with_windows(on: bool) {
                 .unwrap_or_default();
             let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
             let bytes = std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2);
-            let _ = RegSetValueExW(key, w!("Isle"), None, REG_SZ, Some(bytes));
+            let _ = RegSetValueExW(key, w!("Dryisle"), None, REG_SZ, Some(bytes));
         } else {
-            let _ = RegDeleteValueW(key, w!("Isle"));
+            let _ = RegDeleteValueW(key, w!("Dryisle"));
         }
         let _ = RegCloseKey(key);
     }

@@ -854,7 +854,7 @@ fn read(
 
 /// Isle's own, should it ever send any: never listed back to itself.
 fn own(app: &str) -> bool {
-    app.to_ascii_lowercase().contains("zickrian.isle")
+    app.to_ascii_lowercase().contains("jeremi16.dryisle")
 }
 
 /// A picture file's bytes, if it is there and not too large.

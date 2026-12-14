@@ -5,7 +5,7 @@ use crate::package::Status;
 use crate::settings::{AutoHide, Look, Monitor, Settings, Shape};
 
 /// Where a report is pasted.
-pub const ISSUES: &str = "https://github.com/zickrian/isle/issues/new";
+pub const ISSUES: &str = "https://github.com/Jeremi16/Dryisle/issues/new";
 
 /// A display: its size in its own pixels, Windows' scale for it in percent, how often it is drawn a second (0 if
 /// Windows doesn't say), and whether it is the main one.

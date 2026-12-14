@@ -184,7 +184,7 @@ pub fn line<T: Serialize>(value: &T) -> Vec<u8> {
 
 /// The pipe of the island of this user (`sid`) in this session: only they can open it.
 pub fn pipe_name(sid: &str, session: u32) -> String {
-    format!(r"\\.\pipe\isle-agents-{sid}-{session}")
+    format!(r"\\.\pipe\dryisle-agents-{sid}-{session}")
 }
 
 // The island's words, as alerts.js has them.
@@ -708,7 +708,7 @@ mod tests {
         assert!(ANSWERS.contains(&answer.answer.as_str()));
         assert_eq!(
             pipe_name("S-1-5-21-1", 2),
-            r"\\.\pipe\isle-agents-S-1-5-21-1-2"
+            r"\\.\pipe\dryisle-agents-S-1-5-21-1-2"
         );
     }
 

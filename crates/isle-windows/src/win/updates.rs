@@ -48,9 +48,11 @@ use crate::updating::{self, UpdateNote, Updating, Why};
 /// `NOTE` as its wparam, only what Settings says of it changed (a look began or ended).
 pub const UPDATE_MESSAGE: u32 = WM_APP + 5;
 pub const NOTE: usize = 1;
-const RELEASES: &str = "https://api.github.com/repos/zickrian/isle/releases?per_page=30";
-const DOWNLOAD: &str = "https://github.com/zickrian/isle/releases/download";
-const AGENT: &str = concat!("Isle/", env!("CARGO_PKG_VERSION"));
+const RELEASES: &str = "https://api.github.com/repos/Jeremi16/Dryisle/releases?per_page=30";
+const DOWNLOAD: &str = "https://github.com/Jeremi16/Dryisle/releases/download";
+const AGENT: &str = concat!("Dryisle/", env!("CARGO_PKG_VERSION"));
+/// Dryisle: whether this build looks for and installs updates at all (the `updater` feature, off until plan phase 07).
+pub const ON: bool = cfg!(feature = "updater");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// How long the list of releases and the checksum may take; how long the download may go without a byte (asleep,
 /// the network gone) and in all.
@@ -167,11 +169,17 @@ impl Updates {
 
     /// Looks for a newer version, unless it looked within the day (then says what it found then).
     pub fn look(&self) {
+        if !ON {
+            return;
+        }
         let _ = self.work.send(Work::Look);
     }
 
     /// Looks now (Settings' "Check now").
     pub fn look_now(&self) {
+        if !ON {
+            return;
+        }
         let _ = self.work.send(Work::LookNow);
     }
 
@@ -196,6 +204,9 @@ impl Updates {
 
     /// Downloads, checks and runs `version`'s setup; once only, however often asked while it does.
     pub fn install(&self, version: String) {
+        if !ON {
+            return;
+        }
         if !matches!(self.status(), Status::Downloading(_)) {
             let _ = self.work.send(Work::Install(version));
         }

@@ -152,16 +152,16 @@ fn version_info(version: &str) -> Vec<u8> {
     .collect();
     let strings = [
         ("CompanyName", "zickrian"),
-        ("FileDescription", "Isle"),
+        ("FileDescription", "Dryisle"),
         ("FileVersion", version),
-        ("InternalName", "isle"),
+        ("InternalName", "dryisle"),
         ("LegalCopyright", "Copyright (C) 2026 zickrian"),
         (
             "Comments",
             "Free software under the GNU General Public License, version 3 or later (GPL-3.0-or-later)",
         ),
-        ("OriginalFilename", "isle.exe"),
-        ("ProductName", "Isle"),
+        ("OriginalFilename", "dryisle.exe"),
+        ("ProductName", "Dryisle"),
         ("ProductVersion", version),
     ];
     let table = node(
@@ -234,7 +234,7 @@ fn manifest(version: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="{name}" version="{version}"/>
-  <description>Isle</description>
+  <description>Dryisle</description>
   <msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher="{publisher}" packageName="{name}" applicationId="{app}"/>
   <dependency>
     <dependentAssembly>

@@ -3,9 +3,8 @@ resolver = "3"
 members = [
     "crates/isle-assistant",
     "crates/isle-core",
-    "crates/isle-daemon",
-    "crates/isle-shelf",
-    "crates/isle-whisper",
+    # Dryisle: only the Windows app and what it uses. isle-daemon, isle-shelf and isle-whisper (GNOME) stay in the
+    # tree, untouched, so merging upstream stays easy; they are just not built here.
     "crates/isle-windows",
 ]
 # isle-shelf needs the GTK 4 development files, and isle-whisper cmake, a C++
@@ -13,7 +12,7 @@ members = [
 # are only built when asked for: `cargo build -p isle-shelf -p isle-whisper`.
 # isle-windows is Isle for Windows (`cargo build -p isle-windows --target x86_64-pc-windows-gnu`); on Linux
 # only its platform-free parts build, for their tests.
-default-members = ["crates/isle-assistant", "crates/isle-core", "crates/isle-daemon"]
+default-members = ["crates/isle-assistant", "crates/isle-core", "crates/isle-windows"]
 
 [workspace.package]
 version = "1.8.6"

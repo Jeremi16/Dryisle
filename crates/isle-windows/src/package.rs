@@ -2,12 +2,12 @@
 // Copyright (C) 2026 zickrian
 
 /// The identity package's name (the manifest's `Identity Name`).
-pub const NAME: &str = "zickrian.Isle";
+pub const NAME: &str = "Jeremi16.Dryisle";
 /// Its publisher: the subject of the certificate a release is signed with (`ISLE_PUBLISHER`, as the build sees it),
 /// written as the certificate has it. A build without one has the manifest's own, which only Developer Mode registers.
 pub const PUBLISHER: &str = match option_env!("ISLE_PUBLISHER") {
     Some(publisher) if !publisher.is_empty() => publisher,
-    _ => "CN=zickrian",
+    _ => "CN=Jeremi16",
 };
 /// Whether this build is a signed release's, whose setup brings the identity package.
 pub const SIGNED: bool = match option_env!("ISLE_PUBLISHER") {
@@ -16,9 +16,9 @@ pub const SIGNED: bool = match option_env!("ISLE_PUBLISHER") {
 };
 /// The app in it (the manifest's `Application Id`), which is isle.exe: build.rs writes it into isle.exe's manifest.
 #[allow(dead_code)]
-pub const APP_ID: &str = "Isle";
+pub const APP_ID: &str = "Dryisle";
 /// The package's file, beside isle.exe.
-pub const FILE: &str = "Isle-identity.msix";
+pub const FILE: &str = "Dryisle-identity.msix";
 
 /// A version as a package has it, four numbers: "1.8.0" is "1.8.0.0", a test version "1.9.0-beta.1" is "1.9.0.0".
 pub fn version(cargo: &str) -> String {
@@ -387,7 +387,7 @@ mod tests {
             assert!(manifest.contains(&format!("Publisher=\"{PUBLISHER}\"")));
         }
         assert!(manifest.contains(&format!(
-            "<Application Id=\"{APP_ID}\" Executable=\"isle.exe\""
+            "<Application Id=\"{APP_ID}\" Executable=\"dryisle.exe\""
         )));
         for capability in ["runFullTrust", "userNotificationListener", "appointments"] {
             assert!(manifest.contains(&format!("Capability Name=\"{capability}\"")));

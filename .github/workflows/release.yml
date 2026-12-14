@@ -32,6 +32,9 @@ jobs:
   # Which systems this release is for: every one, unless packaging/one-system-releases names the tag's version; run
   # by hand, the ones asked for.
   plan:
+    # Dryisle: Isle's release; every other job waits for this one, so none runs outside Isle's repository.
+    # Dryisle's own release workflow comes in plan phase 07.
+    if: github.repository == 'zickrian/isle'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

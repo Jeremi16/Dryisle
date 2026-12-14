@@ -202,7 +202,7 @@ fn monitors() -> Vec<HMONITOR> {
 unsafe fn window() -> Option<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
-        let class = w!("IsleIslandCopy");
+        let class = w!("DryisleIslandCopy");
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(copy_proc),

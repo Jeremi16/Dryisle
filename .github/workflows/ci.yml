@@ -41,6 +41,8 @@ jobs:
         run: cargo test --workspace
 
   msrv:
+    # Dryisle: Isle's own job (GNOME, its packages), run only in Isle's repository.
+    if: github.repository == 'zickrian/isle'
     name: Minimum Rust version
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -77,6 +79,8 @@ jobs:
         run: cargo "+$TOOLCHAIN" check --locked --workspace
 
   deny:
+    # Dryisle: Isle's own job (GNOME, its packages), run only in Isle's repository.
+    if: github.repository == 'zickrian/isle'
     name: cargo deny (${{ matrix.checks }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -94,6 +98,8 @@ jobs:
           arguments: --workspace
 
   shell:
+    # Dryisle: Isle's own job (GNOME, its packages), run only in Isle's repository.
+    if: github.repository == 'zickrian/isle'
     name: Shell scripts
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -105,6 +111,8 @@ jobs:
           shellcheck get.sh install.sh uninstall.sh scripts/*.sh scripts/isle-charge-limit scripts/ci/*.sh packaging/aur/update.sh
 
   extension:
+    # Dryisle: Isle's own job (GNOME, its packages), run only in Isle's repository.
+    if: github.repository == 'zickrian/isle'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -140,6 +148,8 @@ jobs:
           gjs -m tests/extension/systemMonitor.gjs.js
 
   package:
+    # Dryisle: Isle's own job (GNOME, its packages), run only in Isle's repository.
+    if: github.repository == 'zickrian/isle'
     name: Release packages
     runs-on: ubuntu-24.04
     timeout-minutes: 30

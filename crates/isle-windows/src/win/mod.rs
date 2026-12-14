@@ -329,9 +329,9 @@ pub fn run() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // One Isle at a time: a second start asks the first to open Settings (as an app in the notification area does
         // when started again), and goes.
-        let guard = CreateMutexW(None, true, w!("Local\\Isle.zickrian"));
+        let guard = CreateMutexW(None, true, w!("Local\\Dryisle.Jeremi16"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            if let Ok(first) = FindWindowW(w!("IsleIsland"), PCWSTR::null()) {
+            if let Ok(first) = FindWindowW(w!("DryisleIsland"), PCWSTR::null()) {
                 let mut process = 0u32;
                 GetWindowThreadProcessId(first, Some(&raw mut process));
                 // This start was the user's: the first may come to the front.
@@ -353,7 +353,7 @@ pub fn run() {
                 return;
             }
             // It didn't start: this one goes on, holding its place again.
-            let _ = CreateMutexW(None, true, w!("Local\\Isle.zickrian"));
+            let _ = CreateMutexW(None, true, w!("Local\\Dryisle.Jeremi16"));
         }
         report::keep_last_error();
         // OLE on this same single-threaded apartment (it joins the one just made): the island's window takes
@@ -591,7 +591,7 @@ unsafe fn start() -> windows::core::Result<App> {
 unsafe fn window() -> windows::core::Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("IsleIsland");
+        let class = w!("DryisleIsland");
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -624,7 +624,7 @@ unsafe fn window() -> windows::core::Result<HWND> {
 unsafe fn settings_window_handle() -> windows::core::Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("IsleSettings");
+        let class = w!("DryisleSettings");
         // isle.exe's own icon (resource 1, build.rs): big for Alt+Tab and the taskbar, small for the title bar.
         // MAKEINTRESOURCE(1): a number where a name goes, never read as a pointer.
         let icon_name = PCWSTR(std::ptr::without_provenance(1));

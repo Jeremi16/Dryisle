@@ -772,23 +772,34 @@ fn about(settings: &Settings) -> Vec<Group> {
         notes.now,
         notes.offset,
     );
+    // Dryisle: without the `updater` feature nothing is looked for, so Settings says so instead of offering a look.
+    let updates = if cfg!(feature = "updater") {
+        vec![
+            Row {
+                key: Key::Update,
+                title: kept(&title),
+                subtitle: kept(&subtitle),
+                control: button.map_or(Control::Note, Control::Button),
+            },
+            Row {
+                key: Key::CheckUpdates,
+                title: "Look for new versions",
+                subtitle: "Once a day, on GitHub; Isle says when one is out and updates in a click",
+                control: Control::Switch,
+            },
+        ]
+    } else {
+        vec![Row {
+            key: Key::Update,
+            title: "Automatic updates aren\u{2019}t available yet",
+            subtitle: "Get new versions of Dryisle from github.com/Jeremi16/Dryisle/releases",
+            control: Control::Note,
+        }]
+    };
     vec![
         Group {
             title: "Updates",
-            rows: vec![
-                Row {
-                    key: Key::Update,
-                    title: kept(&title),
-                    subtitle: kept(&subtitle),
-                    control: button.map_or(Control::Note, Control::Button),
-                },
-                Row {
-                    key: Key::CheckUpdates,
-                    title: "Look for new versions",
-                    subtitle: "Once a day, on GitHub; Isle says when one is out and updates in a click",
-                    control: Control::Switch,
-                },
-            ],
+            rows: updates,
         },
         Group {
             title: "Help",
@@ -796,7 +807,7 @@ fn about(settings: &Settings) -> Vec<Group> {
                 key: Key::BugReport,
                 title: "Copy a bug report",
                 subtitle: if notes.report_copied {
-                    "Copied: paste it in a new issue at github.com/zickrian/isle/issues"
+                    "Copied: paste it in a new issue at github.com/Jeremi16/Dryisle/issues"
                 } else {
                     "Versions, displays, settings, recent errors; nothing personal"
                 },
@@ -2379,8 +2390,13 @@ mod tests {
                 .unwrap()
         };
         let update = row(Section::About, Key::Update);
-        assert_eq!(update.title, "Isle 9.9.9 is out");
-        assert_eq!(update.control, Control::Button("Update"));
+        if cfg!(feature = "updater") {
+            assert_eq!(update.title, "Isle 9.9.9 is out");
+            assert_eq!(update.control, Control::Button("Update"));
+        } else {
+            // Dryisle without the updater: nothing to offer, whatever was noted.
+            assert_eq!(update.control, Control::Note);
+        }
         assert_eq!(
             row(Section::About, Key::BugReport).control,
             Control::Button("Copy")

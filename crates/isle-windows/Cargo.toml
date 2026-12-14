@@ -1,7 +1,8 @@
 [package]
 name = "isle-windows"
-description = "Isle for Windows: the island, drawn by Windows' own compositor"
-version.workspace = true
+description = "Dryisle: Isle for Windows, moved into the Windows 11 taskbar"
+# Dryisle's own version, apart from Isle's (the workspace's), so merging upstream does not touch it.
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,7 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "isle"
+name = "dryisle"
 path = "src/main.rs"
 
 [dependencies]
@@ -141,3 +142,6 @@ windows = { version = "0.101", features = [
 [features]
 # A test build's own door to the assistant's desktop actions (`isle.exe --desk file.json`): never in a release.
 probe = []
+# Dryisle: looking for and installing updates. Off until updates are signed with Dryisle's own key (plan phase 07);
+# without it the app never asks GitHub and never runs a setup.
+updater = []

@@ -12,14 +12,14 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{GUID, PCWSTR, w};
 
-/// %APPDATA%\Isle: the user's own, with them on every computer they sign in to.
+/// %APPDATA%\Dryisle: the user's own, with them on every computer they sign in to.
 pub fn roaming() -> PathBuf {
-    known(&FOLDERID_RoamingAppData).join("Isle")
+    known(&FOLDERID_RoamingAppData).join("Dryisle")
 }
 
-/// %LOCALAPPDATA%\Isle: this computer's, all of it fetched or made again if it goes.
+/// %LOCALAPPDATA%\Dryisle: this computer's, all of it fetched or made again if it goes.
 pub fn local() -> PathBuf {
-    known(&FOLDERID_LocalAppData).join("Isle")
+    known(&FOLDERID_LocalAppData).join("Dryisle")
 }
 
 fn known(folder: &GUID) -> PathBuf {
