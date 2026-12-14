@@ -279,6 +279,59 @@ pub fn slot(bar: &Bar, want: &Want) -> Option<Slot> {
     }
 }
 
+/// Where the closed pill's middle is across its slot, `width` pixels wide (no wider than the slot): against the slot's
+/// right end beside the tray, in its middle, or at its left end.
+pub fn pill_centre(slot: &Rect, position: Position, width: f64) -> f64 {
+    let width = width.clamp(0.0, f64::from(slot.width().max(0)));
+    match position {
+        Position::NearTray => f64::from(slot.right) - width / 2.0,
+        Position::Center => f64::from(slot.left + slot.right) / 2.0,
+        Position::Left => f64::from(slot.left) + width / 2.0,
+    }
+}
+
+/// `centre` moved as little as needed for a shape `width` wide around it to stay on `display`, `margin` from its
+/// sides (an open panel wider than the pill, its pill near the display's end).
+pub fn keep_on(centre: f64, width: f64, display: &Rect, margin: f64) -> f64 {
+    let low = f64::from(display.left) + margin + width / 2.0;
+    let high = f64::from(display.right) - margin - width / 2.0;
+    if low > high {
+        f64::from(display.left + display.right) / 2.0
+    } else {
+        centre.clamp(low, high)
+    }
+}
+
+/// The line the island rests on, in screen pixels, for a taskbar along `edge` at `bar`: closed, its pill (`pill`
+/// pixels tall) in the middle of the taskbar; open, `gap` pixels off the taskbar, on the display's side. Along the
+/// bottom this is the island's bottom edge (it grows up from it); along the top, its top edge (it grows down).
+pub fn rest_line(edge: Edge, bar: &Rect, pill: f64, gap: f64, open: bool) -> f64 {
+    let middle = f64::from(bar.top + bar.bottom) / 2.0;
+    match (edge, open) {
+        (Edge::Top, false) => middle - pill / 2.0,
+        (Edge::Top, true) => f64::from(bar.bottom) + gap,
+        (_, false) => middle + pill / 2.0,
+        (_, true) => f64::from(bar.top) - gap,
+    }
+}
+
+/// Where the window goes for the island's shape (`top` to `bottom`, and its middle `middle`, in the window's pixels)
+/// to rest on `line` (`rest_line`) with its middle at `centre`.
+pub fn window_at(
+    edge: Edge,
+    line: f64,
+    centre: f64,
+    middle: f64,
+    top: f64,
+    bottom: f64,
+) -> (i32, i32) {
+    let y = match edge {
+        Edge::Top => line - top,
+        _ => line - bottom,
+    };
+    ((centre - middle).round() as i32, y.round() as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,5 +511,53 @@ mod tests {
         assert_eq!(Position::parse("middle"), None);
         assert_eq!(Edge::from_abe(3), Some(Edge::Bottom));
         assert_eq!(Edge::from_abe(9), None);
+    }
+    #[test]
+    fn the_pill_sits_in_its_slot_as_the_position_asks() {
+        let slot = Rect::new(1000, 1032, 1400, 1080);
+        assert_eq!(pill_centre(&slot, Position::NearTray, 200.0), 1300.0);
+        assert_eq!(pill_centre(&slot, Position::Center, 200.0), 1200.0);
+        assert_eq!(pill_centre(&slot, Position::Left, 200.0), 1100.0);
+        // Wider than the slot: no wider than it.
+        assert_eq!(pill_centre(&slot, Position::NearTray, 900.0), 1200.0);
+    }
+
+    #[test]
+    fn an_open_panel_stays_on_its_display() {
+        let display = Rect::new(0, 0, 1920, 1080);
+        // Its pill beside the tray: a 600 px panel moved left to stay 8 px from the right edge.
+        assert_eq!(keep_on(1800.0, 600.0, &display, 8.0), 1912.0 - 300.0);
+        // Room enough: where it was.
+        assert_eq!(keep_on(960.0, 600.0, &display, 8.0), 960.0);
+        // On a display left of the main one, at its left end.
+        let left = Rect::new(-1920, 0, 0, 1080);
+        assert_eq!(keep_on(-1900.0, 400.0, &left, 8.0), -1912.0 + 200.0);
+        // Wider than the display: its middle.
+        assert_eq!(keep_on(100.0, 3000.0, &display, 8.0), 960.0);
+    }
+
+    #[test]
+    fn closed_it_is_in_the_taskbar_and_open_it_floats_off_it() {
+        let bar = Rect::new(0, 1032, 1920, 1080);
+        // A 28 px pill in a 48 px taskbar: 10 px above and below.
+        assert_eq!(rest_line(Edge::Bottom, &bar, 28.0, 8.0, false), 1070.0);
+        assert_eq!(rest_line(Edge::Bottom, &bar, 28.0, 8.0, true), 1024.0);
+        let top = Rect::new(0, 0, 1920, 48);
+        assert_eq!(rest_line(Edge::Top, &top, 28.0, 8.0, false), 10.0);
+        assert_eq!(rest_line(Edge::Top, &top, 28.0, 8.0, true), 56.0);
+    }
+
+    #[test]
+    fn the_window_is_placed_for_its_shape_to_rest_on_the_line() {
+        // A window 800 px wide (middle 400): the shape 3..31 in it, its bottom on 1070, its middle at 1300.
+        assert_eq!(
+            window_at(Edge::Bottom, 1070.0, 1300.0, 400.0, 3.0, 31.0),
+            (900, 1039)
+        );
+        // Along the top: its top on the line.
+        assert_eq!(
+            window_at(Edge::Top, 10.0, 1300.0, 400.0, 3.0, 31.0),
+            (900, 7)
+        );
     }
 }

@@ -24,7 +24,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOPMOST, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    HWND_TOPMOST, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     SWP_NOZORDER, SetWindowPos,
 };
 use windows::core::{HSTRING, Interface, Result};
@@ -47,6 +47,7 @@ use super::pages::timer::{self, TimerPage};
 use super::pages::usage::UsagePage;
 use super::pages::{Action, Cx, HOVER, HOVER_TAB, Kind, Rect};
 use super::paint::{self, Text, WHITE, color};
+use super::taskbar::dock::Dock;
 use super::text::{Style, Texts};
 use super::voice::{Ask as VoiceAsk, VoiceView};
 use crate::clock::{self, Hours, Moment};
@@ -445,6 +446,8 @@ pub struct Island {
     pub monitor: Option<windows::Win32::Graphics::Gdi::HMONITOR>,
     /// The display it is on, as last placed (the strip kept for it is at its top).
     pub display: RECT,
+    /// Dryisle: docked in a taskbar's slot on that display (super::taskbar::dock), or not (at the top, as Isle has it).
+    pub dock: Option<Dock>,
     /// How far below the display's top it hangs, in pixels: under what other apps keep there (`hang`).
     below: i32,
     /// When it was last drawn, for the frame log.
@@ -611,6 +614,7 @@ impl Island {
             wash: Ease::at_rest(0.0, Instant::now()),
             wash_rgb: None,
             lift: Lift::down(Instant::now()),
+            dock: None,
             closed_fx: ClosedFx::new(Instant::now()),
             animations: animations_on(),
             wheel_at: None,
@@ -667,6 +671,8 @@ impl Island {
 
     /// On the main display's top edge, centred, at its scale; the window as big as the island ever gets.
     pub fn place(&mut self, graphics: &Graphics, settings: &Settings) -> Result<()> {
+        let settings = self.docked_settings(settings);
+        let settings = &*settings;
         let primary = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -697,15 +703,23 @@ impl Island {
         let (w, h) = layout::window(settings, (width / scale, height / scale), home.as_deref());
         let room = layout::pixels((w, h), scale, (width, height));
         let x = rect.left + ((rect.right - rect.left) - room.0) / 2;
+        // Docked, the window is sized here and put in its place as it is drawn (`dock_window`).
+        let (y, keep) = match self.dock.as_mut() {
+            Some(dock) => {
+                dock.at = None;
+                (0, SWP_NOMOVE)
+            }
+            None => (rect.top + self.below, SET_WINDOW_POS_FLAGS(0)),
+        };
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
                 x,
-                rect.top + self.below,
+                y,
                 room.0,
                 room.1,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | keep,
             );
         }
         let retype = scale != self.scale;
@@ -758,6 +772,10 @@ impl Island {
     /// Hung under the toolbars other apps keep at the top of its display, a closed pill in their middle where it fits
     /// (`layout::below_bars`); at the top itself while something is `full` screen there, which they go under.
     pub fn hang(&mut self, full: bool, own: Option<i32>) {
+        // Docked in the taskbar, its place is the taskbar's (`dock_window`).
+        if self.dock.is_some() {
+            return;
+        }
         let display = self.display;
         let (below, on_bar) = if full {
             (0, false)
@@ -1033,6 +1051,10 @@ impl Island {
             let room = layout::room(settings).1 / 1.06 - 2.0;
             target.height = (target.gap.unwrap_or(0.0) + height).min(room);
         }
+        // Docked, the closed pill no wider than its slot in the taskbar.
+        if let (State::Closed, Some(dock)) = (state, self.dock.as_ref()) {
+            target.width = target.width.min(f64::from(dock.slot.width()) / self.scale);
+        }
         target
     }
 
@@ -1046,6 +1068,8 @@ impl Island {
 
     /// Moves to `state` (or to its new size, the settings or what it shows having changed), on the springs.
     pub fn go(&mut self, graphics: &Graphics, state: State, settings: &Settings) {
+        let settings = self.docked_settings(settings);
+        let settings = &*settings;
         if self.left_out != settings.hidden_pages {
             self.left_out = settings.hidden_pages.clone();
             // The page on show left out: the first still there.
@@ -1086,7 +1110,10 @@ impl Island {
             self.animate_until(now + crate::aura::FADE_OUT);
         }
         // Auto-hide, or waiting over a full-screen app: up into the screen's edge while closed, else down.
-        let up = ((self.tucked && !settings.small_tab) || self.edge) && state == State::Closed;
+        // Never docked in the taskbar: nothing there to draw it up into.
+        let up = ((self.tucked && !settings.small_tab) || self.edge)
+            && state == State::Closed
+            && self.dock.is_none();
         if !self.animations {
             self.views.put(state, now);
             self.lift = Lift::put(up, now);
@@ -1111,6 +1138,7 @@ impl Island {
         self.radius.set_target(target.radius);
         self.shoulder.set_target(target.shoulder);
         self.gap.set_target(target.gap.unwrap_or(0.0));
+        self.aim_dock(false);
         // Open, the bars dance in the header; closed, beside the clock.
         self.dance();
         // Without Windows' animation effects it is there at once: nothing moves to draw it, so it is drawn now (else
@@ -1150,6 +1178,7 @@ impl Island {
                 ]
                 .iter()
                 .all(|s| s.settled())
+                || self.dock.as_ref().is_some_and(|dock| !dock.settled())
                 || (self.state == State::Open
                     && match self.page {
                         Kind::Music => self.music.moving(Instant::now()),
@@ -1323,6 +1352,9 @@ impl Island {
         ] {
             spring.step(dt);
         }
+        if let Some(dock) = self.dock.as_mut() {
+            dock.step(dt);
+        }
         if self
             .switch
             .as_ref()
@@ -1378,7 +1410,8 @@ impl Island {
             &self.gap,
         ]
         .iter()
-        .all(|s| s.settled());
+        .all(|s| s.settled())
+            && self.dock.as_ref().is_none_or(Dock::settled);
         if resting || !self.moving() {
             self.last_frame = None;
         }
@@ -2395,6 +2428,7 @@ impl Island {
         let lit = self.lit(holes, now);
         self.light(graphics, &outline, lit);
         self.clip(&outline);
+        self.dock_window(&outline);
         // Auto-hide: drawn up into the screen's edge by as much of its height (whole pixels), faded.
         let (lift, opacity) = self.lift.at(now);
         let _ = self.root.SetOffset(Vector3 {
@@ -2723,6 +2757,8 @@ impl Island {
 
     /// What a page shows changed: the island fits it (a closed island may widen) and draws it.
     pub fn changed(&mut self, graphics: &Graphics, settings: &Settings) {
+        let settings = self.docked_settings(settings);
+        let settings = &*settings;
         if !self.available().contains(&self.page) {
             // The first page still there (the Music page may be left out too).
             self.page = self.available()[0];
@@ -2863,6 +2899,9 @@ impl Island {
         ]
         .iter()
         .all(|s| s.settled());
+        // Docked, the window reaches far past the pill (up over the desktop, down past the screen): only the shape
+        // takes the pointer, not the column above it.
+        let docked = self.dock.is_some();
         let polys: Vec<Vec<POINT>> = if tucked {
             // Tucked away, the pointer reaching the screen's top edge above it brings it back: a strip there is
             // all the window takes, 2 px tall, as wide as the island was.
@@ -2881,8 +2920,12 @@ impl Island {
                 bottom: o.bottom + 1.0,
                 radius: o.radius + 1.0,
                 // A pill's gap above it is its own too, up to the screen's edge: a pointer slammed to the top
-                // over it opens it, and resting there keeps it open.
-                pill: None,
+                // over it opens it, and resting there keeps it open. Not docked: only the pill.
+                pill: if docked {
+                    o.pill.map(|(gap, crown)| (gap - 1.0, crown + 1.0))
+                } else {
+                    None
+                },
                 shoulder: if o.pill.is_some() { 0.0 } else { o.shoulder },
                 split: None,
             };
@@ -2897,7 +2940,14 @@ impl Island {
                             right: r + 1.0,
                             bottom: outline.bottom + 1.0,
                             radius: f64::MAX,
-                            pill: Some((-1.0, f64::MAX)),
+                            pill: Some((
+                                if docked {
+                                    outline.pill.map_or(-1.0, |(gap, _)| gap - 1.0)
+                                } else {
+                                    -1.0
+                                },
+                                f64::MAX,
+                            )),
                             shoulder: 0.0,
                             split: None,
                         }
@@ -2931,7 +2981,7 @@ impl Island {
             let wanted = (
                 (a.0.min(z.0) - margin).floor() as i32,
                 // From the screen's edge for a pill too (its gap above is its own).
-                if outline.pill.is_some() {
+                if outline.pill.is_some() && !docked {
                     0
                 } else {
                     a.1.min(z.1).max(0.0).floor() as i32
@@ -2983,6 +3033,62 @@ impl Island {
             }
         }
         self.region = points;
+    }
+
+    /// Dryisle: docked in the taskbar, always a pill (a notch hangs from the screen's top edge).
+    fn docked_settings<'a>(&self, settings: &'a Settings) -> std::borrow::Cow<'a, Settings> {
+        if self.dock.is_some() && settings.shape != Shape::Pill {
+            std::borrow::Cow::Owned(Settings {
+                shape: Shape::Pill,
+                ..settings.clone()
+            })
+        } else {
+            std::borrow::Cow::Borrowed(settings)
+        }
+    }
+
+    /// Aims the dock's springs at the closed pill's place in its slot, or above the taskbar while open; at once
+    /// when `jump` or without animations.
+    pub fn aim_dock(&mut self, jump: bool) {
+        let scale = self.scale;
+        let closed =
+            self.sizes[slot(State::Closed)].map_or(self.width.target, |target| target.width);
+        let open = self.state != State::Closed;
+        let animations = self.animations;
+        if let Some(dock) = self.dock.as_mut() {
+            dock.aim(
+                closed * scale,
+                layout::PILL_HEIGHT * scale,
+                open,
+                scale,
+                jump || !animations,
+            );
+        }
+    }
+
+    /// Docked: the window moved for the shape as drawn now to rest where the dock's springs are.
+    fn dock_window(&mut self, outline: &crate::shape::Outline) {
+        let Some(dock) = self.dock.as_mut() else {
+            return;
+        };
+        let (left, top, right, bottom) = outline.bounds();
+        let middle = (f64::from(self.room.0) / 2.0).round();
+        let at = dock.window(self.scale, middle, (left, right), (top, bottom));
+        if dock.at == Some(at) {
+            return;
+        }
+        dock.at = Some(at);
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                at.0,
+                at.1,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
     }
 
     fn closed_height(&self) -> f64 {

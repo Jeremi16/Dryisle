@@ -11,9 +11,14 @@
 //! never waits on for long. Only when the hooks could not be set is there a look every 30 s; while Explorer is hung,
 //! one every 2 s until it answers again.
 //!
-//! Until the pill is drawn there (phase 03), it runs only with DRYISLE_DEBUG_SLOT=1: then it frames each slot in red
-//! and writes what it saw to %LOCALAPPDATA%\Dryisle\taskbar.log.
+//! The island hears of each change on its own window (`SLOTS_MESSAGE`, then `latest`) and docks there (dock.rs).
+//! DRYISLE_TASKBAR=0 keeps it off (the island at the top of the screen, as Isle has it); DRYISLE_DEBUG_SLOT=1 also
+//! frames each slot in red. What it saw is written to %LOCALAPPDATA%\Dryisle\taskbar.log either way.
 
+pub mod dock;
+mod follow;
+
+pub use follow::RAISE_TIMER;
 mod probe;
 mod uia;
 
@@ -21,6 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -41,15 +47,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::{PCWSTR, w};
 
-use crate::taskbar_math::{Position, Slot, Want, slot};
+use crate::taskbar_math::{Edge, Position, Rect, Slot, Want, slot};
 use probe::{PRIMARY_CLASS, SECONDARY_CLASS, Seen};
 use uia::Uia;
 
-/// The pill's size in the taskbar, in CSS pixels: its width with room, the least (the time alone), and the space
-/// kept around it. Phase 03 takes these from the island's content.
-const WIDTH: i32 = 240;
+/// The pill's room in the taskbar, in CSS pixels: the widest the closed island may get there (it takes what it needs
+/// of it, dock.rs), the least (the time alone), and the space kept around it.
+const WIDTH: i32 = 400;
 const MIN_WIDTH: i32 = 96;
 const MARGIN: i32 = 8;
 
@@ -66,6 +73,9 @@ const HUNG: usize = 4;
 /// The log is started over once it is this big.
 const LOG_MOST: u64 = 1024 * 1024;
 
+/// The island's window hears that the slots changed (`latest` has them).
+pub const SLOTS_MESSAGE: u32 = WM_APP + 0x60;
+
 /// Where the pill goes in one taskbar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
@@ -73,6 +83,10 @@ pub struct Placed {
     pub taskbar: isize,
     pub primary: bool,
     pub dpi: u32,
+    /// The taskbar, its edge and its display (screen pixels).
+    pub bar: Rect,
+    pub edge: Edge,
+    pub monitor: Rect,
     /// `None`: no room, the taskbar at the side of its display, or hidden (auto-hide).
     pub slot: Option<Slot>,
 }
@@ -80,17 +94,53 @@ pub struct Placed {
 /// Told the slots, on the watcher's thread (phase 03 posts them on to the island's).
 pub type Listener = Box<dyn FnMut(&[Placed]) + Send>;
 
-/// Starts the watcher when DRYISLE_DEBUG_SLOT=1 (DRYISLE_SLOT_POSITION=near_tray|center|left to try the others):
-/// each slot framed in red, and the log written.
-pub fn start_debug() {
-    if std::env::var("DRYISLE_DEBUG_SLOT").ok().as_deref() != Some("1") {
-        return;
-    }
-    let position = std::env::var("DRYISLE_SLOT_POSITION")
+/// The last slots told, for the island's thread.
+static LATEST: Mutex<Vec<Placed>> = Mutex::new(Vec::new());
+
+/// Where in the taskbar the pill goes: DRYISLE_SLOT_POSITION=near_tray|center|left until Settings has it (phase 06).
+pub fn position() -> Position {
+    std::env::var("DRYISLE_SLOT_POSITION")
         .ok()
         .and_then(|text| Position::parse(&text))
-        .unwrap_or_default();
-    start(position, Box::new(Frames::default().into_listener()));
+        .unwrap_or_default()
+}
+
+/// Starts the watcher for the island's window `island`, unless DRYISLE_TASKBAR=0: it is posted `SLOTS_MESSAGE`
+/// each time the slots change. With DRYISLE_DEBUG_SLOT=1, each slot framed in red too.
+pub fn start_for(island: HWND) {
+    if std::env::var("DRYISLE_TASKBAR").ok().as_deref() == Some("0") {
+        return;
+    }
+    let island = island.0 as isize;
+    let mut frames =
+        (std::env::var("DRYISLE_DEBUG_SLOT").ok().as_deref() == Some("1")).then(Frames::default);
+    start(
+        position(),
+        Box::new(move |placed: &[Placed]| {
+            if let Ok(mut latest) = LATEST.lock() {
+                *latest = placed.to_vec();
+            }
+            let _ = unsafe {
+                PostMessageW(
+                    Some(HWND(island as *mut _)),
+                    SLOTS_MESSAGE,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+            if let Some(frames) = frames.as_mut() {
+                frames.show(placed);
+            }
+        }),
+    );
+}
+
+/// The slots last told (none before the first look, or with the watcher off).
+pub fn latest() -> Vec<Placed> {
+    LATEST
+        .lock()
+        .map(|latest| latest.clone())
+        .unwrap_or_default()
 }
 
 /// Watches every taskbar on a thread of its own, and calls `listener` there with the slots, first once and then
@@ -243,6 +293,9 @@ impl Watch {
                 taskbar: taskbar.hwnd,
                 primary: taskbar.primary,
                 dpi: taskbar.dpi,
+                bar: taskbar.bar.rect,
+                edge: taskbar.bar.edge,
+                monitor: taskbar.monitor,
                 slot: taskbar
                     .shown
                     .then(|| {
@@ -334,7 +387,7 @@ impl Watch {
         for (taskbar, placed) in seen.bars.iter().zip(placed) {
             let bar = &taskbar.bar;
             text.push_str(&format!(
-                "\n  {} {:#x}: display={} rect={} edge={:?} dpi={} shown={} tray={}({}) used={} complete={}\n    slot: {}",
+                "\n  {} {:#x}: display={} rect={} edge={:?} dpi={} shown={} tucked={} tray={}({}) used={} complete={}\n    slot: {}",
                 if taskbar.primary { "primary" } else { "secondary" },
                 taskbar.hwnd,
                 rect_text(&taskbar.monitor),
@@ -342,6 +395,7 @@ impl Watch {
                 bar.edge,
                 taskbar.dpi,
                 taskbar.shown,
+                taskbar.tucked,
                 bar.tray.as_ref().map_or("-".into(), rect_text),
                 taskbar.tray_from,
                 bar.used.len(),
@@ -548,10 +602,6 @@ struct Frames {
 unsafe impl Send for Frames {}
 
 impl Frames {
-    fn into_listener(mut self) -> impl FnMut(&[Placed]) + Send {
-        move |placed| self.show(placed)
-    }
-
     fn show(&mut self, placed: &[Placed]) {
         let slots: Vec<Slot> = placed.iter().filter_map(|placed| placed.slot).collect();
         while self.windows.len() > slots.len() {

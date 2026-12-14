@@ -58,8 +58,12 @@ pub struct Taskbar {
     pub primary: bool,
     pub monitor: Rect,
     pub dpi: u32,
-    /// Shown on its display now (an auto-hidden one is mostly off it, and `None` slot is right then).
+    /// Shown on its display (an auto-hidden one counts, as where it shows when it comes up).
     pub shown: bool,
+    /// Auto-hidden now: `bar.rect` (and its parts) are where it shows when it comes up, `shift` pixels down from
+    /// where its window is now.
+    pub tucked: bool,
+    pub shift: i32,
     pub bar: Bar,
     /// Where the tray came from: "uia", "window" (TrayNotifyWnd) or "none".
     pub tray_from: &'static str,
@@ -123,12 +127,20 @@ pub fn look(uia: &mut Uia) -> Option<Seen> {
         .iter()
         .map(|&hwnd| {
             let is_primary = hwnd == primary;
-            let rect = window_rect(hwnd).unwrap_or_default();
+            let now = window_rect(hwnd).unwrap_or_default();
             let (monitor, dpi) = display_of(hwnd);
             let edge = match (is_primary, primary_edge) {
                 (true, Some(edge)) => edge,
-                _ => edge_of(&rect, &monitor),
+                _ => edge_of(&now, &monitor),
             };
+            // Auto-hidden, mostly off its display: taken where it shows when it comes up, so the island stays put.
+            let tucked = autohide && edge.across() && !monitor.holds(&now, 2);
+            let shift = match (tucked, edge) {
+                (false, _) => 0,
+                (true, Edge::Top) => monitor.top - now.top,
+                (true, _) => monitor.bottom - now.bottom,
+            };
+            let rect = Rect::new(now.left, now.top + shift, now.right, now.bottom + shift);
             let shown = unsafe { IsWindowVisible(hwnd) }.as_bool()
                 && monitor.holds(&rect, 2)
                 && !rect.is_empty();
@@ -138,6 +150,8 @@ pub fn look(uia: &mut Uia) -> Option<Seen> {
                 monitor,
                 dpi,
                 shown,
+                tucked,
+                shift,
                 bar: Bar {
                     rect,
                     edge,
@@ -172,6 +186,14 @@ pub fn look(uia: &mut Uia) -> Option<Seen> {
                 unsafe { FindWindowExW(Some(hwnd), None, w!("TrayNotifyWnd"), None) }
                     .ok()
                     .and_then(window_rect)
+                    .map(|tray| {
+                        Rect::new(
+                            tray.left,
+                            tray.top + taskbar.shift,
+                            tray.right,
+                            tray.bottom + taskbar.shift,
+                        )
+                    })
                     .filter(|tray| !tray.is_empty() && taskbar.bar.rect.holds(tray, 2))
         {
             taskbar.bar.tray = Some(tray);
@@ -189,7 +211,12 @@ pub fn look(uia: &mut Uia) -> Option<Seen> {
 }
 
 /// UIA's parts of one taskbar, sorted into its tray and what else it holds.
-fn sort(taskbar: &mut Taskbar, items: Vec<Item>) {
+fn sort(taskbar: &mut Taskbar, mut items: Vec<Item>) {
+    // An auto-hidden taskbar's parts, where they show when it comes up.
+    for item in &mut items {
+        item.rect.top += taskbar.shift;
+        item.rect.bottom += taskbar.shift;
+    }
     let within = |item: &Item| !item.rect.is_empty() && taskbar.bar.rect.holds(&item.rect, 2);
     let mut tray: Option<Rect> = None;
     let mut used = Vec::new();
