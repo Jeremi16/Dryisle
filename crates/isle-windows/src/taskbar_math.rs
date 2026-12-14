@@ -332,6 +332,48 @@ pub fn window_at(
     ((centre - middle).round() as i32, y.round() as i32)
 }
 
+/// The programs that show the shell's own flyouts over the taskbar: Start, Search (Windows 10's `SearchApp.exe`),
+/// Quick Settings, the calendar and notifications (`ShellHost.exe` on the newest Windows 11 builds). Any window of
+/// theirs in front counts. Kept in this one list (and `EXPLORER_POPUPS`): the names change between builds.
+pub const SHELL_HOSTS: &[&str] = &[
+    "StartMenuExperienceHost.exe",
+    "SearchHost.exe",
+    "SearchApp.exe",
+    "ShellExperienceHost.exe",
+    "ShellHost.exe",
+];
+
+/// Explorer's own popups, by their window's class: the taskbar's right-click menu and jump lists (XAML), an app's
+/// thumbnails, the tray's overflow (Windows 11, then 10), Alt+Tab and Task view, a classic menu.
+pub const EXPLORER_POPUPS: &[&str] = &[
+    "Xaml_WindowedPopupClass",
+    "TaskListThumbnailWnd",
+    "TopLevelWindowForOverflowXamlIsland",
+    "NotifyIconOverflowWindow",
+    "XamlExplorerHostIslandWindow",
+    "#32768",
+];
+
+/// A program's file name, from its full path.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// Whether a window of Explorer's, of `class`, is one of its popups.
+pub fn explorer_popup(class: &str) -> bool {
+    EXPLORER_POPUPS.contains(&class)
+}
+
+/// Whether the window in front, of `class` and shown by the program at `path`, is one of the shell's flyouts: the
+/// pill stays below it, and the island closes for it.
+pub fn shell_flyout(path: &str, class: &str) -> bool {
+    let name = file_name(path);
+    SHELL_HOSTS
+        .iter()
+        .any(|host| host.eq_ignore_ascii_case(name))
+        || (name.eq_ignore_ascii_case("explorer.exe") && explorer_popup(class))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,5 +601,27 @@ mod tests {
             window_at(Edge::Top, 10.0, 1300.0, 400.0, 3.0, 31.0),
             (900, 7)
         );
+    }
+
+    #[test]
+    fn the_shells_flyouts_are_known_by_program_and_class() {
+        let start = r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe";
+        assert!(shell_flyout(start, "Windows.UI.Core.CoreWindow"));
+        assert!(shell_flyout(
+            r"C:\WINDOWS\SystemApps\X\searchhost.EXE",
+            "Anything"
+        ));
+        let explorer = r"C:\Windows\explorer.exe";
+        assert!(shell_flyout(explorer, "Xaml_WindowedPopupClass"));
+        assert!(shell_flyout(explorer, "TaskListThumbnailWnd"));
+        // File Explorer's own window, the taskbar itself, and any other app are not.
+        assert!(!shell_flyout(explorer, "CabinetWClass"));
+        assert!(!shell_flyout(explorer, "Shell_TrayWnd"));
+        assert!(!shell_flyout(
+            r"C:\Apps\Code.exe",
+            "Xaml_WindowedPopupClass"
+        ));
+        assert_eq!(file_name("ShellHost.exe"), "ShellHost.exe");
+        assert_eq!(file_name("C:/a/b.exe"), "b.exe");
     }
 }

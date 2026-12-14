@@ -20,6 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::settings::{Look, Settings, Shape};
+use crate::taskbar_math::Position;
 
 /// What the icon sends the island's window: a click, a right-click.
 pub const TRAY_MESSAGE: u32 = WM_APP + 2;
@@ -37,6 +38,8 @@ pub enum Choice {
     HideInFullscreen,
     OpenOnHover,
     StartWithWindows,
+    /// Dryisle: where in the taskbar the pill goes.
+    Position(Position),
     Quit,
 }
 
@@ -48,6 +51,9 @@ const CHOICES: &[(u32, Choice)] = &[
     (11, Choice::Look(Look::Glass)),
     (20, Choice::Shape(Shape::Notch)),
     (21, Choice::Shape(Shape::Pill)),
+    (30, Choice::Position(Position::NearTray)),
+    (31, Choice::Position(Position::Center)),
+    (32, Choice::Position(Position::Left)),
     (40, Choice::OpenOnHover),
     (41, Choice::HideInFullscreen),
     (42, Choice::StartWithWindows),
@@ -129,6 +135,7 @@ pub fn menu(
     settings: &Settings,
     starts_with_windows: bool,
     update: Option<&str>,
+    position: Option<Position>,
     at: Option<POINT>,
 ) -> Option<Choice> {
     {
@@ -167,6 +174,20 @@ pub fn menu(
             item(shape, 20, w!("Notch"), settings.shape == Shape::Notch);
             item(shape, 21, w!("Pill"), settings.shape == Shape::Pill);
             let _ = AppendMenuW(menu, MF_POPUP, shape.0 as usize, w!("Shape"));
+            // Dryisle: while the taskbar is watched, where the pill goes in it (until Dryisle quits; Settings
+            // keeps it from phase 06).
+            if let Some(position) = position {
+                let place = submenu().ok()?;
+                item(
+                    place,
+                    30,
+                    w!("Near the tray"),
+                    position == Position::NearTray,
+                );
+                item(place, 31, w!("Center"), position == Position::Center);
+                item(place, 32, w!("Left"), position == Position::Left);
+                let _ = AppendMenuW(menu, MF_POPUP, place.0 as usize, w!("Position in taskbar"));
+            }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             item(menu, 40, w!("Open on hover"), settings.open_on_hover);
             item(

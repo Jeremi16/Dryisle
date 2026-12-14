@@ -27,6 +27,12 @@ pub struct Dock {
     pub position: Position,
     /// The slot was placed without the taskbar's parts read (Windows 10's taskbar, UIA late or Explorer hung).
     pub guessed: bool,
+    /// Why the closed pill is put away (phase 04): the taskbar auto-hidden and down, Explorer hung, no room left in
+    /// the taskbar (`slot` is the last one), or no taskbar at all (Explorer gone, until it starts over).
+    pub tucked: bool,
+    pub hung: bool,
+    pub full: bool,
+    pub gone: bool,
     /// The pill's middle across the screen, and the line the island rests on (`rest_line`), in screen pixels.
     centre: Spring,
     line: Spring,
@@ -47,6 +53,10 @@ impl Dock {
             monitor: placed.monitor,
             position,
             guessed: slot.guessed,
+            tucked: placed.tucked,
+            hung: placed.hung,
+            full: false,
+            gone: false,
             centre: Spring::new(0.0, GENTLE),
             line: Spring::new(0.0, ISLAND),
             aimed: false,
@@ -63,6 +73,25 @@ impl Dock {
         self.monitor = other.monitor;
         self.position = other.position;
         self.guessed = other.guessed;
+        self.tucked = other.tucked;
+        self.hung = other.hung;
+        self.full = false;
+        self.gone = false;
+    }
+
+    /// The taskbar as it is now, with no room for the pill (`slot` kept, for where alerts float).
+    pub fn no_room(&mut self, placed: &Placed) {
+        self.bar = placed.bar;
+        self.tucked = placed.tucked;
+        self.hung = placed.hung;
+        self.full = true;
+        self.gone = false;
+    }
+
+    /// Whether the closed pill is put away (hidden): it has nowhere to be, or the taskbar isn't there to be in.
+    /// Alerts and the open island still show, floating where the taskbar shows.
+    pub fn stowed(&self) -> bool {
+        self.tucked || self.hung || self.full || self.gone
     }
 
     /// Aims the springs: the closed pill `closed` pixels wide and `pill` tall, open or not; at once when `jump`

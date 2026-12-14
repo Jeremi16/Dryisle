@@ -16,9 +16,13 @@
 //! frames each slot in red. What it saw is written to %LOCALAPPDATA%\Dryisle\taskbar.log either way.
 
 pub mod dock;
+pub mod flyouts;
 mod follow;
+pub mod outside;
 
+pub use flyouts::{FLYOUT_MESSAGE, FLYOUT_TIMER};
 pub use follow::RAISE_TIMER;
+pub use outside::OUTSIDE_MESSAGE;
 mod probe;
 mod uia;
 
@@ -27,6 +31,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -39,13 +44,14 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_CREATE,
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
-    GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetMessageW, GetWindow, GetWindowLongPtrW,
-    HTTRANSPARENT, HWND_TOPMOST, KillTimer, LWA_COLORKEY, MSG, PBT_APMRESUMEAUTOMATIC,
-    RegisterClassExW, RegisterWindowMessageW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_DISPLAYCHANGE, WM_NCHITTEST, WM_PAINT,
-    WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    EVENT_SYSTEM_MENUPOPUPEND, EVENT_SYSTEM_MENUPOPUPSTART, GA_ROOT, GW_OWNER, GWL_EXSTYLE,
+    GetAncestor, GetMessageW, GetWindow, GetWindowLongPtrW, HTTRANSPARENT, HWND_TOPMOST, KillTimer,
+    LWA_COLORKEY, MSG, PBT_APMRESUMEAUTOMATIC, RegisterClassExW, RegisterWindowMessageW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
+    ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_DISPLAYCHANGE,
+    WM_NCHITTEST, WM_PAINT, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::{PCWSTR, w};
@@ -89,6 +95,10 @@ pub struct Placed {
     pub monitor: Rect,
     /// `None`: no room, the taskbar at the side of its display, or hidden (auto-hide).
     pub slot: Option<Slot>,
+    /// Auto-hidden and down now (`bar` and `slot` are where it shows when it comes up).
+    pub tucked: bool,
+    /// Explorer didn't answer: the slot is a guess, the taskbar may not be drawn.
+    pub hung: bool,
 }
 
 /// Told the slots, on the watcher's thread (phase 03 posts them on to the island's).
@@ -97,12 +107,49 @@ pub type Listener = Box<dyn FnMut(&[Placed]) + Send>;
 /// The last slots told, for the island's thread.
 static LATEST: Mutex<Vec<Placed>> = Mutex::new(Vec::new());
 
-/// Where in the taskbar the pill goes: DRYISLE_SLOT_POSITION=near_tray|center|left until Settings has it (phase 06).
+/// Where the pill goes as picked in the pill's menu, until Dryisle quits (Settings keeps it from phase 06).
+static PICKED: Mutex<Option<Position>> = Mutex::new(None);
+
+/// The watcher's window and the island's, as numbers, for the other threads to post to.
+static WATCHER: AtomicIsize = AtomicIsize::new(0);
+static ISLAND: AtomicIsize = AtomicIsize::new(0);
+
+/// A look asked for from another thread (the pill's menu picked another position).
+const LOOK_MESSAGE: u32 = WM_APP + 1;
+
+/// Where in the taskbar the pill goes: as picked in its menu, else DRYISLE_SLOT_POSITION=near_tray|center|left,
+/// until Settings has it (phase 06).
 pub fn position() -> Position {
+    if let Some(picked) = PICKED.lock().ok().and_then(|picked| *picked) {
+        return picked;
+    }
     std::env::var("DRYISLE_SLOT_POSITION")
         .ok()
         .and_then(|text| Position::parse(&text))
         .unwrap_or_default()
+}
+
+/// The pill's menu picked `position`: the watcher looks again with it.
+pub fn set_position(position: Position) {
+    if let Ok(mut picked) = PICKED.lock() {
+        *picked = Some(position);
+    }
+    let watcher = WATCHER.load(Ordering::Relaxed);
+    if watcher != 0 {
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(watcher as *mut _)),
+                LOOK_MESSAGE,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+    }
+}
+
+/// Whether the watcher is on (the pill's menu offers positions only then).
+pub fn watching() -> bool {
+    WATCHER.load(Ordering::Relaxed) != 0
 }
 
 /// Starts the watcher for the island's window `island`, unless DRYISLE_TASKBAR=0: it is posted `SLOTS_MESSAGE`
@@ -112,6 +159,7 @@ pub fn start_for(island: HWND) {
         return;
     }
     let island = island.0 as isize;
+    ISLAND.store(island, Ordering::Relaxed);
     let mut frames =
         (std::env::var("DRYISLE_DEBUG_SLOT").ok().as_deref() == Some("1")).then(Frames::default);
     start(
@@ -154,7 +202,6 @@ pub fn start(position: Position, listener: Listener) {
 struct Watch {
     window: HWND,
     taskbar_created: u32,
-    position: Position,
     uia: Uia,
     explorer: u32,
     explorer_hooks: Vec<HWINEVENTHOOK>,
@@ -185,6 +232,7 @@ fn watch(position: Position, listener: Listener) {
         return;
     };
     WINDOW.with(|cell| cell.set(window.0 as isize));
+    WATCHER.store(window.0 as isize, Ordering::Relaxed);
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     log.line(&format!(
         "taskbar watcher started: position={position:?}, pill {WIDTH}/{MIN_WIDTH}/{MARGIN} css px"
@@ -196,11 +244,21 @@ fn watch(position: Position, listener: Listener) {
         0,
         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
     );
+    // Any app's menu (a tray icon's, beside the pill): the island keeps below it (flyouts.rs).
+    let menus_hook = hook(
+        EVENT_SYSTEM_MENUPOPUPSTART,
+        EVENT_SYSTEM_MENUPOPUPEND,
+        Some(flyouts::menu_event),
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    if menus_hook.is_none() {
+        log.line("menus hook not set: the pill may cover a tray icon's menu");
+    }
     WATCH.with(|slot| {
         *slot.borrow_mut() = Some(Watch {
             window,
             taskbar_created,
-            position,
             uia: Uia::new(),
             explorer: 0,
             explorer_hooks: Vec::new(),
@@ -231,6 +289,17 @@ fn with_watch(f: impl FnOnce(&mut Watch)) {
         }
         // Called back while a look is under way (a message pumped by a call into Explorer): look again after it.
         Err(_) => soon(),
+    });
+}
+
+/// A line in the log from a hook's callback, unless a look is under way (it has the log then).
+fn log_now(text: &str) {
+    WATCH.with(|slot| {
+        if let Ok(mut watch) = slot.try_borrow_mut()
+            && let Some(watch) = watch.as_mut()
+        {
+            watch.log.line(text);
+        }
     });
 }
 
@@ -299,11 +368,12 @@ impl Watch {
                 slot: taskbar
                     .shown
                     .then(|| {
-                        let want =
-                            Want::at_dpi(WIDTH, MIN_WIDTH, MARGIN, self.position, taskbar.dpi);
+                        let want = Want::at_dpi(WIDTH, MIN_WIDTH, MARGIN, position(), taskbar.dpi);
                         slot(&taskbar.bar, &want)
                     })
                     .flatten(),
+                tucked: taskbar.tucked,
+                hung: seen.hung,
             })
             .collect()
     }
@@ -471,6 +541,13 @@ unsafe extern "system" fn explorer_event(
     if object != 0 || child != 0 || hwnd.is_invalid() {
         return;
     }
+    if (event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_HIDE)
+        && let Some(class) = flyouts::explorer_window(event == EVENT_OBJECT_SHOW, hwnd)
+        && event == EVENT_OBJECT_SHOW
+    {
+        // Which of Explorer's popups count as flyouts, for builds that name them otherwise.
+        log_now(&format!("flyout shown: {class}"));
+    }
     let taskbar = if event == EVENT_OBJECT_DESTROY {
         BARS.with(|bars| {
             bars.try_borrow()
@@ -563,6 +640,10 @@ unsafe extern "system" fn watch_proc(
                 unsafe { SetTimer(Some(hwnd), AGAIN, AGAIN_MS, None) };
             }
             with_watch(Watch::look);
+            LRESULT(0)
+        }
+        LOOK_MESSAGE => {
+            soon();
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
