@@ -39,3 +39,24 @@ Nama file berikut sudah dicocokkan dengan zickrian/isle (crate `crates/isle-wind
 - `grep -rn "zickrian/isle" crates/isle-windows/src` hanya menyisakan kredit/komentar, bukan URL fungsional.
 - Jalan bersamaan dengan Isle asli tanpa konflik (mutex, pipe, folder data).
 - Commit: `chore: set up Dryisle on top of upstream Isle`.
+
+## Hasil (branch Jeremi-Fase01Setup)
+Isle yang di-merge: `main` di `6d86c17` (Isle 1.8.6). Yang berbeda dari langkah di atas setelah dicocokkan dengan kode Isle:
+- README Isle **tidak** dipindah ke `docs/`: README Dryisle dipakai di root, README Isle tetap ada di upstream.
+  Catatan merge Dryisle ada di `CHANGELOG-DRYISLE.md`, bukan di `CHANGELOG.md` milik Isle, supaya merge tidak bentrok di sana.
+- Mutex single-instance dan class window ada di `src/win/mod.rs` (bukan `identity.rs`, yang mengurus identity package MSIX),
+  ditambah `src/win/space.rs` dan `src/win/copies.rs`. Entri autostart ada di `src/win/tray.rs`.
+- Nama pipe agents ada di `src/agents.rs` (`pipe_name`), bukan `src/win/agents/pipe.rs`.
+- URL updater ada di `src/win/updates.rs:51-52`. Feature `updater` (default off) memblokir `look`, `look_now` dan `install`;
+  halaman About menampilkan "Automatic updates aren't available yet".
+- Identity package: `NAME`, `APP_ID`, `FILE` dan publisher default di `src/package.rs` diganti, begitu juga
+  `packaging/windows/identity/AppxManifest.xml` (ada test yang mencocokkan keduanya).
+- Workflow Isle (`ci.yml` kecuali job `rust`, dan `release.yml`) diberi `if: github.repository == 'zickrian/isle'`,
+  supaya tidak jalan atau merilis apa pun di repo Dryisle sebelum fase 07.
+- Isle sendiri sudah berjalan di Windows 10 versi 2004 ke atas (cek build di `src/win/mod.rs`), jadi bagian Windows 10 di fase 00 perlu disesuaikan.
+
+Belum beres di fase ini:
+- Hook Claude Code/Codex: Isle dan Dryisle memakai tanda yang sama (`--agent-hook claude`, di `isle-core`), jadi kalau
+  keduanya terpasang, mereka saling menimpa entri hook. Perlu diputuskan sebelum fase 04.
+- Teks yang dilihat pengguna masih banyak menyebut "Isle" (hanya menu tray dan info file exe yang diganti).
+- Installer (`packaging/windows/isle.iss`, winget) dan ikon masih milik Isle: fase 07.
