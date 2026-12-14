@@ -309,7 +309,10 @@ impl App {
     /// Whether alerts wait now rather than show: hidden by a full-screen app, or out over one for the pointer alone
     /// (`reveal-in-fullscreen`) without Settings asking for alerts there (controller.js's `_syncHeldAlerts`).
     pub(super) fn alerts_held(&self) -> bool {
-        self.island.hidden || (self.revealed && !self.settings.alerts_over_fullscreen)
+        // Dryisle: and while one of the shell's flyouts is up over the docked island's taskbar.
+        self.island.hidden
+            || (self.revealed && !self.settings.alerts_over_fullscreen)
+            || self.flyout_open()
     }
 
     /// The alerts over a full-screen app are done: the island hides again if the app still is.

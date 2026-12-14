@@ -94,8 +94,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, TranslateMessage, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENDSESSION,
     WM_GETMINMAXINFO, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMECHANGE, WM_TIMER,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMECHANGE, WM_TIMER,
     WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
@@ -192,6 +192,11 @@ struct App {
     pointed: bool,
     /// Dryisle: when the docked island was last raised above the taskbar (`raise_docked`).
     raised_at: Option<std::time::Instant>,
+    /// Dryisle (phase 04): the shell's flyouts up over the taskbar, the mouse hook while the docked island is open,
+    /// and whether the closed pill is put away (`follow_docked`).
+    flyouts: taskbar::flyouts::Flyouts,
+    outside: Option<taskbar::outside::Outside>,
+    stowed: bool,
     /// The island opened from the keyboard (a page's shortcut) holds the keys: Esc closes it (`island_key`).
     keys_open: bool,
     /// Where the pointer was (on the screen) as a tab was clicked: the island narrowing away from it does not close
@@ -545,6 +550,9 @@ unsafe fn start() -> windows::core::Result<App> {
         copies: Vec::new(),
         pointed: false,
         raised_at: None,
+        flyouts: taskbar::flyouts::Flyouts::default(),
+        outside: None,
+        stowed: false,
         pressed: None,
         slide: None,
         logos_found: std::sync::Arc::default(),
@@ -814,6 +822,7 @@ fn run_loop() {
                 with_app(|app| {
                     app.frame_all();
                     app.recover_graphics();
+                    app.follow_docked();
                 });
                 // Until the compositor's next frame: as smooth as the display, and no faster. With nothing composed
                 // (the session locked, the display asleep) it can't wait: a frame's time instead, woken by messages.
@@ -862,6 +871,7 @@ unsafe extern "system" fn window_proc(
     let handled = with_app(|app| {
         let handled = app.handle(message, wparam, lparam);
         app.settle();
+        app.follow_docked();
         app.follow_escape();
         app.sync_copies();
         // The island closed, or came back from behind a full-screen app: the alerts that waited, in turn.
@@ -892,7 +902,7 @@ unsafe extern "system" fn window_proc(
 /// The tray's menu (at `at`, else at the pointer), with the app free meanwhile; then what was picked, done.
 fn show_menu(at: Option<POINT>) {
     // The menu needs only these; the app stays free for the messages that come while it is open.
-    let Some((owner, settings, starts, update)) = with_app(|app| {
+    let Some((owner, settings, starts, update, position)) = with_app(|app| {
         // Offered only while Settings looks for new versions: turned off, the offer goes with it.
         let update = match app.updates.status() {
             updates::Status::Out(version) | updates::Status::Failed(version)
@@ -907,6 +917,7 @@ fn show_menu(at: Option<POINT>) {
             app.settings.clone(),
             tray::starts_with_windows(),
             update,
+            taskbar::watching().then(taskbar::position),
         )
     }) else {
         return;
@@ -914,7 +925,7 @@ fn show_menu(at: Option<POINT>) {
     // The menu needs the island's window in front (Windows' rule for these menus); the window that was in front
     // gets the keyboard back after, unless a choice brought another (Settings).
     let before = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-    let choice = tray::menu(owner, &settings, starts, update.as_deref(), at);
+    let choice = tray::menu(owner, &settings, starts, update.as_deref(), position, at);
     if let Some(choice) = choice {
         with_app(|app| app.choose(choice));
     }
@@ -1055,6 +1066,7 @@ impl App {
                     && self.island.state == State::Closed
                     && on
                     && !self.lurking
+                    && !self.flyout_open()
                 {
                     self.open_closed();
                 }
@@ -1154,6 +1166,13 @@ impl App {
                     let _ = ScreenToClient(self.island.hwnd, &mut at);
                 }
                 if self.alert_wheel(delta) {
+                    return done;
+                }
+                // Dryisle: the wheel on the closed pill in the taskbar turns the volume, 5% a notch.
+                if self.island.dock.is_some() && self.island.state == State::Closed {
+                    self.audio_read();
+                    let level = self.island.music.volume.map_or(0.0, |v| v.level);
+                    audio::set_level(level + if delta > 0 { 0.05 } else { -0.05 });
                     return done;
                 }
                 let page = self.island.page();
@@ -1453,6 +1472,25 @@ impl App {
                 done
             }
             WM_RBUTTONUP => (Some(LRESULT(0)), Then::Menu(None)),
+            // Dryisle: the middle button on the closed pill in the taskbar plays or pauses the song.
+            WM_MBUTTONUP if self.island.dock.is_some() && self.island.state == State::Closed => {
+                if self.island.music.playing.is_some() {
+                    self.media.ask(media::Command::PlayPause);
+                }
+                done
+            }
+            m if m == taskbar::FLYOUT_MESSAGE => {
+                self.flyout_told(wparam.0 != 0, lparam.0);
+                done
+            }
+            WM_TIMER if wparam.0 == taskbar::FLYOUT_TIMER => {
+                self.follow_flyouts();
+                done
+            }
+            m if m == taskbar::OUTSIDE_MESSAGE => {
+                self.clicked_outside(wparam.0 as isize as i32, lparam.0 as i32);
+                done
+            }
             WM_TIMER if wparam.0 == FRAME_TIMER => {
                 // A menu, a question or a drag runs its own loop: the island's frames from here meanwhile.
                 if self.island.moving() || self.island.animating() || self.copies_moving() {
@@ -1635,7 +1673,10 @@ impl App {
                 }
                 if message == fullscreen::FOREGROUND_MESSAGE {
                     self.apps_foreground();
-                    self.raise_docked();
+                    // Docked: Start, Search or Quick Settings in front keeps the pill below; else raised again
+                    // after a moment (an app's menu it brings heard of first).
+                    self.follow_flyouts();
+                    self.raise_soon();
                 }
                 done
             }
@@ -2342,6 +2383,7 @@ impl App {
                 self.settings.hide_in_fullscreen = !self.settings.hide_in_fullscreen
             }
             Choice::StartWithWindows => tray::set_starts_with_windows(!tray::starts_with_windows()),
+            Choice::Position(position) => taskbar::set_position(position),
             Choice::Quit => {
                 // Settings closed as itself (where it was kept), what is unsaved written; then the island's
                 // window goes, and with it the loop (`run` lets the rest go).
