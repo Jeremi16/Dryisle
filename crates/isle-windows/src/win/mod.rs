@@ -197,6 +197,8 @@ struct App {
     flyouts: taskbar::flyouts::Flyouts,
     outside: Option<taskbar::outside::Outside>,
     stowed: bool,
+    /// Dryisle (phase 05): the docked island's fill last written to the log.
+    look_logged: &'static str,
     /// The island opened from the keyboard (a page's shortcut) holds the keys: Esc closes it (`island_key`).
     keys_open: bool,
     /// Where the pointer was (on the screen) as a tab was clicked: the island narrowing away from it does not close
@@ -553,6 +555,7 @@ unsafe fn start() -> windows::core::Result<App> {
         flyouts: taskbar::flyouts::Flyouts::default(),
         outside: None,
         stowed: false,
+        look_logged: "",
         pressed: None,
         slide: None,
         logos_found: std::sync::Arc::default(),
