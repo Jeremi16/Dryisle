@@ -44,6 +44,7 @@ mod settings_window;
 mod shelf;
 mod shortcuts;
 mod space;
+mod taskbar;
 mod text;
 mod theme;
 mod toasts;
@@ -368,6 +369,8 @@ pub fn run() {
         };
         APP.with(|slot| *slot.borrow_mut() = Some(app));
         with_app(|app| app.tick_clock());
+        // Dryisle: the taskbar watcher, with DRYISLE_DEBUG_SLOT=1 only until the pill goes there (phase 03).
+        taskbar::start_debug();
         run_loop();
         // Quit (the tray's Quit, or the window gone): what is unsaved written, then all let go (the icon, the hot
         // keys, the hooks, the app bar: each by its own Drop).

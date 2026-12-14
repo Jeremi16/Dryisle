@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Jeremi16
+
+//! Dryisle: where the pill fits in a taskbar, as plain sums (no Windows calls), so it is tested on any system.
+//! Everything is in physical pixels; `Want::at_dpi` turns the pill's sizes in CSS pixels into them.
+
+/// A rectangle as Windows has one: right and bottom just outside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    pub fn width(&self) -> i32 {
+        self.right - self.left
+    }
+
+    pub fn height(&self) -> i32 {
+        self.bottom - self.top
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.width() <= 0 || self.height() <= 0
+    }
+
+    /// Whether `other` lies within this one, give or take `slack` pixels on each side.
+    pub fn holds(&self, other: &Rect, slack: i32) -> bool {
+        other.left >= self.left - slack
+            && other.right <= self.right + slack
+            && other.top >= self.top - slack
+            && other.bottom <= self.bottom + slack
+    }
+
+    /// The smallest rectangle around both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        Rect::new(
+            self.left.min(other.left),
+            self.top.min(other.top),
+            self.right.max(other.right),
+            self.bottom.max(other.bottom),
+        )
+    }
+}
+
+/// The side of its display a taskbar is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl Edge {
+    /// The edge as `SHAppBarMessage` says it (ABE_LEFT 0, ABE_TOP 1, ABE_RIGHT 2, ABE_BOTTOM 3).
+    pub fn from_abe(abe: u32) -> Option<Edge> {
+        match abe {
+            0 => Some(Edge::Left),
+            1 => Some(Edge::Top),
+            2 => Some(Edge::Right),
+            3 => Some(Edge::Bottom),
+            _ => None,
+        }
+    }
+
+    /// Whether the pill can lie along it: only a taskbar across the display, at its top or bottom.
+    pub fn across(self) -> bool {
+        matches!(self, Edge::Bottom | Edge::Top)
+    }
+}
+
+/// The edge a taskbar at `bar` is on, on a display at `monitor`: the side it touches, by its shape (a second
+/// display's taskbar has no `SHAppBarMessage` of its own).
+pub fn edge_of(bar: &Rect, monitor: &Rect) -> Edge {
+    if bar.width() >= bar.height() {
+        let to_top = (bar.top - monitor.top).abs();
+        let to_bottom = (monitor.bottom - bar.bottom).abs();
+        if to_top < to_bottom {
+            Edge::Top
+        } else {
+            Edge::Bottom
+        }
+    } else {
+        let to_left = (bar.left - monitor.left).abs();
+        let to_right = (monitor.right - bar.right).abs();
+        if to_left < to_right {
+            Edge::Left
+        } else {
+            Edge::Right
+        }
+    }
+}
+
+/// Where in the taskbar the pill goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Position {
+    /// In the free space right beside the tray (the clock), on its left.
+    #[default]
+    NearTray,
+    /// In the free space nearest the taskbar's middle.
+    Center,
+    /// In the first free space from the left.
+    Left,
+}
+
+impl Position {
+    pub fn parse(text: &str) -> Option<Position> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "neartray" | "near_tray" | "tray" => Some(Position::NearTray),
+            "center" | "centre" => Some(Position::Center),
+            "left" => Some(Position::Left),
+            _ => None,
+        }
+    }
+}
+
+/// The pill's size, as it would like it, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Want {
+    /// Its width when there is room.
+    pub width: i32,
+    /// The least it may shrink to (the time alone); narrower than this it is not shown.
+    pub min_width: i32,
+    /// Space kept between it and anything else in the taskbar, and the taskbar's ends.
+    pub margin: i32,
+    pub position: Position,
+}
+
+impl Want {
+    /// Sizes in CSS pixels, at a display's `dpi` (96 is 100%).
+    pub fn at_dpi(width: i32, min_width: i32, margin: i32, position: Position, dpi: u32) -> Want {
+        Want {
+            width: scale(width, dpi),
+            min_width: scale(min_width, dpi),
+            margin: scale(margin, dpi),
+            position,
+        }
+    }
+}
+
+/// `css` pixels at `dpi`, rounded.
+pub fn scale(css: i32, dpi: u32) -> i32 {
+    let dpi = if dpi == 0 { 96 } else { dpi as i64 };
+    ((css as i64 * dpi + 48) / 96) as i32
+}
+
+/// What is known of one taskbar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bar {
+    pub rect: Rect,
+    pub edge: Edge,
+    /// The tray (icons, the clock), if it was found.
+    pub tray: Option<Rect>,
+    /// Everything else in it that the pill must not cover: Start, Search, Task view, Widgets, the apps' buttons.
+    pub used: Vec<Rect>,
+    /// Whether `used` is all of it: the taskbar's parts were read. Not, and the free space is unknown, so the pill
+    /// keeps to a narrow, safe place beside the tray.
+    pub complete: bool,
+}
+
+/// Where the pill goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Slot {
+    /// Physical pixels: the free space's span, the taskbar's height (phase 03 pads it).
+    pub rect: Rect,
+    pub edge: Edge,
+    /// Narrower than it wanted: the free space was short.
+    pub shrunk: bool,
+    /// Placed without knowing the taskbar's parts (`Bar::complete` false).
+    pub guessed: bool,
+}
+
+/// The free spans across `bar`, left to right: what nothing in it covers, `margin` away from each part and the
+/// taskbar's ends.
+pub fn free(bar: &Bar, margin: i32) -> Vec<(i32, i32)> {
+    let start = bar.rect.left + margin;
+    let end = bar.rect.right - margin;
+    let mut taken: Vec<(i32, i32)> = bar
+        .used
+        .iter()
+        .chain(bar.tray.iter())
+        .filter(|r| !r.is_empty() && r.right > bar.rect.left && r.left < bar.rect.right)
+        .map(|r| (r.left - margin, r.right + margin))
+        .collect();
+    taken.sort_unstable();
+    let mut spans = Vec::new();
+    let mut at = start;
+    for (left, right) in taken {
+        if left > at {
+            spans.push((at, left.min(end)));
+        }
+        at = at.max(right);
+        if at >= end {
+            break;
+        }
+    }
+    if at < end {
+        spans.push((at, end));
+    }
+    spans.retain(|(left, right)| right > left);
+    spans
+}
+
+/// Where the pill goes in `bar`, as `want` asks; `None` when it is not across the display or no free span is wide
+/// enough for even its narrowest.
+pub fn slot(bar: &Bar, want: &Want) -> Option<Slot> {
+    if !bar.edge.across() || bar.rect.is_empty() || want.min_width <= 0 {
+        return None;
+    }
+    let width = want.width.max(want.min_width);
+    let place = |left: i32, right: i32, shrunk: bool, guessed: bool| Slot {
+        rect: Rect::new(left, bar.rect.top, right, bar.rect.bottom),
+        edge: bar.edge,
+        shrunk,
+        guessed,
+    };
+    if !bar.complete {
+        // Nothing known of the apps: the narrowest pill, just left of the tray (or of the last quarter, where a tray
+        // usually is, when even the tray is unknown).
+        let right = match bar.tray {
+            Some(tray) => tray.left - want.margin,
+            None => bar.rect.right - bar.rect.width() / 4,
+        };
+        let left = right - want.min_width;
+        return (left >= bar.rect.left + want.margin)
+            .then(|| place(left, right, width > want.min_width, true));
+    }
+    let spans: Vec<(i32, i32)> = free(bar, want.margin)
+        .into_iter()
+        .filter(|(left, right)| right - left >= want.min_width)
+        .collect();
+    let fit = |(left, right): (i32, i32)| (right - left).min(width);
+    match want.position {
+        Position::NearTray => {
+            // The span ending where the tray begins; without a tray, the last one.
+            let chosen = match bar.tray {
+                Some(tray) => free(bar, want.margin)
+                    .into_iter()
+                    .rfind(|(_, right)| *right <= tray.left)
+                    .filter(|(left, right)| right - left >= want.min_width),
+                None => spans.last().copied(),
+            }?;
+            let w = fit(chosen);
+            Some(place(chosen.1 - w, chosen.1, w < width, false))
+        }
+        Position::Left => {
+            let chosen = *spans.first()?;
+            let w = fit(chosen);
+            Some(place(chosen.0, chosen.0 + w, w < width, false))
+        }
+        Position::Center => {
+            let middle = bar.rect.left + bar.rect.width() / 2;
+            // Each span's place nearest the middle; the nearest of them, the rightmost on a tie.
+            spans
+                .iter()
+                .map(|&(left, right)| {
+                    let w = fit((left, right));
+                    let at = (middle - w / 2).clamp(left, right - w);
+                    ((at + w / 2 - middle).abs(), at, w)
+                })
+                .fold(None, |best: Option<(i32, i32, i32)>, here| match best {
+                    Some(best) if best.0 < here.0 => Some(best),
+                    _ => Some(here),
+                })
+                .map(|(_, at, w)| place(at, at + w, w < width, false))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 1920×1080 display's taskbar at 100%: 48 pixels high at the bottom.
+    const BAR: Rect = Rect::new(0, 1032, 1920, 1080);
+    const TRAY: Rect = Rect::new(1700, 1032, 1920, 1080);
+
+    fn button(left: i32, width: i32) -> Rect {
+        Rect::new(left, 1036, left + width, 1076)
+    }
+
+    /// Start, Search, Task view and `apps` buttons, centred as Windows 11 centres them by default.
+    fn centred(apps: i32) -> Vec<Rect> {
+        let count = 3 + apps;
+        let width = 44;
+        let first = 960 - count * width / 2;
+        (0..count)
+            .map(|i| button(first + i * width, width))
+            .collect()
+    }
+
+    fn bar(used: Vec<Rect>) -> Bar {
+        Bar {
+            rect: BAR,
+            edge: Edge::Bottom,
+            tray: Some(TRAY),
+            used,
+            complete: true,
+        }
+    }
+
+    fn want(position: Position) -> Want {
+        Want::at_dpi(240, 96, 8, position, 96)
+    }
+
+    #[test]
+    fn near_the_tray_it_sits_right_against_it() {
+        let slot = slot(&bar(centred(2)), &want(Position::NearTray)).unwrap();
+        assert_eq!(slot.rect, Rect::new(1700 - 8 - 240, 1032, 1700 - 8, 1080));
+        assert_eq!(slot.edge, Edge::Bottom);
+        assert!(!slot.shrunk && !slot.guessed);
+    }
+
+    #[test]
+    fn centred_it_takes_the_free_space_nearest_the_middle_on_the_right() {
+        let used = centred(2);
+        let apps_end = used.last().unwrap().right;
+        let slot = slot(&bar(used), &want(Position::Center)).unwrap();
+        // The apps hold the middle: the nearest free place starts just after them (the right side wins the tie).
+        assert_eq!(slot.rect.left, apps_end + 8);
+        assert_eq!(slot.rect.width(), 240);
+    }
+
+    #[test]
+    fn with_the_taskbar_on_the_left_the_free_space_is_after_the_apps() {
+        // Windows 11's left alignment: Start, Search, Task view and five apps from the left edge.
+        let used: Vec<Rect> = (0..8).map(|i| button(12 + i * 44, 44)).collect();
+        let end = used.last().unwrap().right;
+        let left = slot(&bar(used.clone()), &want(Position::Left)).unwrap();
+        assert_eq!(left.rect.left, end + 8);
+        let near = slot(&bar(used), &want(Position::NearTray)).unwrap();
+        assert_eq!(near.rect.right, 1700 - 8);
+    }
+
+    #[test]
+    fn a_narrow_gap_shrinks_it_and_none_hides_it() {
+        // So many apps that 150 pixels are left before the tray: narrower than it wants, wider than its least.
+        let tight: Vec<Rect> = vec![Rect::new(0, 1032, 1700 - 8 - 150 - 8, 1080)];
+        let slot_ = slot(&bar(tight), &want(Position::NearTray)).unwrap();
+        assert_eq!(slot_.rect.width(), 150);
+        assert!(slot_.shrunk);
+        // 60 pixels: not even the time fits.
+        let full: Vec<Rect> = vec![Rect::new(0, 1032, 1700 - 8 - 60 - 8, 1080)];
+        assert_eq!(slot(&bar(full.clone()), &want(Position::NearTray)), None);
+        assert_eq!(slot(&bar(full.clone()), &want(Position::Center)), None);
+        assert_eq!(slot(&bar(full), &want(Position::Left)), None);
+    }
+
+    #[test]
+    fn sizes_follow_the_display_scale() {
+        let at150 = Want::at_dpi(240, 96, 8, Position::NearTray, 144);
+        assert_eq!((at150.width, at150.min_width, at150.margin), (360, 144, 12));
+        assert_eq!(Want::at_dpi(240, 96, 8, Position::NearTray, 0).width, 240);
+        assert_eq!(scale(15, 120), 19);
+        // A 4K display at 150%: the taskbar 72 pixels high, the pill 360 wide beside the tray.
+        let big = Bar {
+            rect: Rect::new(0, 2088, 3840, 2160),
+            edge: Edge::Bottom,
+            tray: Some(Rect::new(3400, 2088, 3840, 2160)),
+            used: vec![Rect::new(1700, 2092, 2140, 2156)],
+            complete: true,
+        };
+        let slot = slot(&big, &at150).unwrap();
+        assert_eq!(slot.rect, Rect::new(3400 - 12 - 360, 2088, 3400 - 12, 2160));
+    }
+
+    #[test]
+    fn a_taskbar_at_the_top_works_the_same_and_one_at_the_side_not_at_all() {
+        let top = Bar {
+            rect: Rect::new(0, 0, 1920, 48),
+            edge: Edge::Top,
+            tray: Some(Rect::new(1700, 0, 1920, 48)),
+            used: vec![Rect::new(800, 4, 1100, 44)],
+            complete: true,
+        };
+        let slot_ = slot(&top, &want(Position::NearTray)).unwrap();
+        assert_eq!(slot_.rect, Rect::new(1452, 0, 1692, 48));
+        assert_eq!(slot_.edge, Edge::Top);
+        let side = Bar {
+            rect: Rect::new(0, 0, 62, 1080),
+            edge: Edge::Left,
+            tray: None,
+            used: vec![],
+            complete: true,
+        };
+        assert_eq!(slot(&side, &want(Position::NearTray)), None);
+    }
+
+    #[test]
+    fn a_second_display_left_of_the_first_has_its_own_slot() {
+        // Its coordinates are negative; nothing in the sums assumes they start at 0.
+        let monitor = Rect::new(-1920, 0, 0, 1080);
+        let rect = Rect::new(-1920, 1032, 0, 1080);
+        assert_eq!(edge_of(&rect, &monitor), Edge::Bottom);
+        let second = Bar {
+            rect,
+            edge: edge_of(&rect, &monitor),
+            tray: Some(Rect::new(-150, 1032, 0, 1080)),
+            used: vec![Rect::new(-1100, 1036, -820, 1076)],
+            complete: true,
+        };
+        let slot_ = slot(&second, &want(Position::NearTray)).unwrap();
+        assert_eq!(slot_.rect, Rect::new(-150 - 8 - 240, 1032, -158, 1080));
+        assert_eq!(edge_of(&Rect::new(-1920, 0, 0, 48), &monitor), Edge::Top);
+        assert_eq!(edge_of(&Rect::new(-62, 0, 0, 1080), &monitor), Edge::Right);
+    }
+
+    #[test]
+    fn unread_parts_give_the_narrowest_pill_beside_the_tray() {
+        let unknown = Bar {
+            complete: false,
+            ..bar(vec![])
+        };
+        let slot_ = slot(&unknown, &want(Position::Center)).unwrap();
+        assert_eq!(slot_.rect, Rect::new(1700 - 8 - 96, 1032, 1692, 1080));
+        assert!(slot_.guessed && slot_.shrunk);
+        // Not even the tray: left of the taskbar's last quarter.
+        let blind = Bar {
+            tray: None,
+            ..unknown
+        };
+        assert_eq!(
+            slot(&blind, &want(Position::NearTray)).unwrap().rect.right,
+            1920 - 480
+        );
+    }
+
+    #[test]
+    fn free_spans_skip_overlapping_parts_and_keep_the_margins() {
+        let parts = bar(vec![
+            Rect::new(100, 1032, 200, 1080),
+            Rect::new(150, 1032, 300, 1080),
+            Rect::new(1000, 1032, 1100, 1080),
+        ]);
+        assert_eq!(free(&parts, 8), vec![(8, 92), (308, 992), (1108, 1692)]);
+        // Something outside the taskbar (a tray icon in its overflow) is ignored.
+        let outside = bar(vec![Rect::new(1800, 900, 1840, 940)]);
+        assert_eq!(free(&outside, 0).len(), 1);
+    }
+
+    #[test]
+    fn positions_read_from_their_names() {
+        assert_eq!(Position::parse(" Center "), Some(Position::Center));
+        assert_eq!(Position::parse("near_tray"), Some(Position::NearTray));
+        assert_eq!(Position::parse("left"), Some(Position::Left));
+        assert_eq!(Position::parse("middle"), None);
+        assert_eq!(Edge::from_abe(3), Some(Edge::Bottom));
+        assert_eq!(Edge::from_abe(9), None);
+    }
+}
