@@ -38,7 +38,8 @@ impl App {
     /// A copy on each display while Settings asks for every display and there is more than one; none otherwise.
     /// Each placed afresh (a display's place or scale changed, the look or shape): called with `replace`.
     pub(super) fn follow_copies(&mut self) {
-        let wanted = if self.settings.island_monitor == Monitor::All {
+        // Dryisle: docked in the taskbar, no copies (v0.1: the island in its own display's taskbar only).
+        let wanted = if self.settings.island_monitor == Monitor::All && self.island.dock.is_none() {
             monitors()
         } else {
             Vec::new()

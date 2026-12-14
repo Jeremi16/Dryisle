@@ -190,6 +190,8 @@ struct App {
     /// brought to a copy's display (it goes back once used).
     copies: Vec<copies::Copy>,
     pointed: bool,
+    /// Dryisle: when the docked island was last raised above the taskbar (`raise_docked`).
+    raised_at: Option<std::time::Instant>,
     /// The island opened from the keyboard (a page's shortcut) holds the keys: Esc closes it (`island_key`).
     keys_open: bool,
     /// Where the pointer was (on the screen) as a tab was clicked: the island narrowing away from it does not close
@@ -369,8 +371,8 @@ pub fn run() {
         };
         APP.with(|slot| *slot.borrow_mut() = Some(app));
         with_app(|app| app.tick_clock());
-        // Dryisle: the taskbar watcher, with DRYISLE_DEBUG_SLOT=1 only until the pill goes there (phase 03).
-        taskbar::start_debug();
+        // Dryisle: the taskbar watcher; the island docks in the taskbar as it hears of a slot there.
+        with_app(|app| taskbar::start_for(app.island.hwnd));
         run_loop();
         // Quit (the tray's Quit, or the window gone): what is unsaved written, then all let go (the icon, the hot
         // keys, the hooks, the app bar: each by its own Drop).
@@ -542,6 +544,7 @@ unsafe fn start() -> windows::core::Result<App> {
         escape_held: false,
         copies: Vec::new(),
         pointed: false,
+        raised_at: None,
         pressed: None,
         slide: None,
         logos_found: std::sync::Arc::default(),
@@ -1601,6 +1604,14 @@ impl App {
                 self.follow_top();
                 done
             }
+            WM_TIMER if wparam.0 == taskbar::RAISE_TIMER => {
+                self.raise_timer();
+                done
+            }
+            m if m == taskbar::SLOTS_MESSAGE => {
+                self.follow_taskbar();
+                done
+            }
             WM_TIMER if wparam.0 == FULLSCREEN_TIMER => {
                 unsafe {
                     let _ = KillTimer(Some(self.island.hwnd), FULLSCREEN_TIMER);
@@ -1624,6 +1635,7 @@ impl App {
                 }
                 if message == fullscreen::FOREGROUND_MESSAGE {
                     self.apps_foreground();
+                    self.raise_docked();
                 }
                 done
             }
@@ -1661,6 +1673,8 @@ impl App {
                     self.tick_clock();
                     self.tick_timer();
                     self.replace();
+                    self.raised_at = None;
+                    self.raise_docked();
                 }
                 // Signing out or shutting down: Windows ends Isle once this returns, so what is unsaved is
                 // written now.
@@ -1720,6 +1734,12 @@ impl App {
                 self.tray.add();
                 self.fullscreen.again();
                 self.space.again();
+                // Docked: put in its place again, and above the new taskbar (the watcher's slots follow).
+                if let Some(dock) = self.island.dock.as_mut() {
+                    dock.at = None;
+                }
+                self.raised_at = None;
+                self.raise_docked();
                 done
             }
             _ => (None, Then::Nothing),
@@ -2149,7 +2169,11 @@ impl App {
         let hide = full && !self.revealed;
         // Hidden, it waits for a push up against the top of the screen where Settings asks, unless the app has the
         // display to itself.
-        let lurk = hide && self.settings.reveal_in_fullscreen && !self.fullscreen.exclusive();
+        // Dryisle: not while docked in the taskbar (the push is at the top, the island at the bottom).
+        let lurk = hide
+            && self.settings.reveal_in_fullscreen
+            && !self.fullscreen.exclusive()
+            && self.island.dock.is_none();
         if (hide, lurk) != (self.island.hidden, self.lurking) {
             island::frames::event(&format!(
                 "full screen: hidden {hide}, waiting at the edge {lurk}"
@@ -2204,6 +2228,10 @@ impl App {
     /// Placed again: another display arrangement, scale, or size or shape.
     fn replace(&mut self) {
         let _ = self.island.place(&self.graphics, &self.settings);
+        // Dryisle: its display's taskbar, which may have a slot for it (or no longer): placed again in or out of it.
+        if self.pick_dock() {
+            let _ = self.island.place(&self.graphics, &self.settings);
+        }
         self.island
             .go(&self.graphics, self.island.state, &self.settings);
         let _ = self.island.draw(&self.graphics);
@@ -2235,10 +2263,14 @@ impl App {
     /// let go otherwise.
     fn follow_space(&mut self) {
         let display = self.island.display;
-        let want = (self.settings.reserve_top && display.right > display.left).then(|| {
-            let height = crate::layout::space_height(&self.settings) * self.island.scale();
-            (display, height.round() as i32)
-        });
+        // Docked in the taskbar, no strip kept at the top for it.
+        let want = (self.settings.reserve_top
+            && self.island.dock.is_none()
+            && display.right > display.left)
+            .then(|| {
+                let height = crate::layout::space_height(&self.settings) * self.island.scale();
+                (display, height.round() as i32)
+            });
         self.space.set(want);
         self.space.shade(self.settings.top_bar_opacity);
     }

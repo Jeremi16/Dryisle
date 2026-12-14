@@ -231,6 +231,10 @@ impl App {
     /// Whether auto-hide wants the closed island away (visibilityRules.js's `autoHide`): always, or while a window
     /// reaches the top of the screen beside it.
     fn tuck_wanted(&self) -> bool {
+        // Dryisle: docked in the taskbar, never tucked away (no screen edge to tuck it into).
+        if self.island.dock.is_some() {
+            return false;
+        }
         match self.settings.auto_hide {
             AutoHide::Off => false,
             AutoHide::Always => true,
