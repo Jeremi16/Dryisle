@@ -174,8 +174,7 @@ pub fn menu(
             item(shape, 20, w!("Notch"), settings.shape == Shape::Notch);
             item(shape, 21, w!("Pill"), settings.shape == Shape::Pill);
             let _ = AppendMenuW(menu, MF_POPUP, shape.0 as usize, w!("Shape"));
-            // Dryisle: while the taskbar is watched, where the pill goes in it (until Dryisle quits; Settings
-            // keeps it from phase 06).
+            // Dryisle: while the taskbar is watched, where the pill goes in it (kept in settings.json's "taskbar").
             if let Some(position) = position {
                 let place = submenu().ok()?;
                 item(

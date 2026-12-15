@@ -211,7 +211,8 @@ jobs:
   # Isle for Windows 11, built and linted on Windows itself. Off until Windows ships: it runs only with the
   # repository variable ISLE_WINDOWS set to true. Its platform-free parts are tested on Linux with the rest.
   windows:
-    if: vars.ISLE_WINDOWS == 'true'
+    # Dryisle: Isle's own Windows job (its isle.iss); Dryisle's is .github/workflows/dryisle-ci.yml.
+    if: github.repository == 'zickrian/isle' && vars.ISLE_WINDOWS == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

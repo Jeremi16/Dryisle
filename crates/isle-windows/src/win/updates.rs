@@ -42,6 +42,7 @@ use windows_future::IAsyncOperationWithProgress;
 
 use super::http;
 use crate::package::{self, Looked};
+use crate::update_sign;
 use crate::updating::{self, UpdateNote, Updating, Why};
 
 /// What the island's window is sent: a newer Isle was found, or its setup is being downloaded (or failed); with
@@ -386,8 +387,14 @@ impl Worker {
 
     /// `version`'s setup in the updates folder, checked: its published SHA-256 first (a release still being uploaded
     /// has none yet, and nothing is downloaded), then the setup, unless the one there already checks out.
+    /// Dryisle (plan/07): its minisign signature too, from Dryisle's own key, for this file and this version; a
+    /// setup that fails it is deleted and nothing runs.
     fn fetch(&mut self, version: &str) -> Result<PathBuf, Why> {
-        let name = Platform::Windows.package(version);
+        let name = update_sign::setup_name(version);
+        // No key built in: nothing could be installed, so nothing is downloaded.
+        if update_sign::keys().is_empty() {
+            return Err(Why::Unsigned);
+        }
         fs::create_dir_all(&self.folder).map_err(|_| Why::Disk)?;
         self.cleaned = true;
         self.clean(Some(&name));
@@ -404,6 +411,16 @@ impl Worker {
             return Err(Why::NotUploaded);
         }
         let wanted = package::checksum(&sums.body, &name).ok_or(Why::Damaged)?;
+        let signature = http::get(
+            &client,
+            &format!("{url}.minisig"),
+            &[("User-Agent", AGENT)],
+            ASK,
+        )
+        .map_err(|()| Why::Network)?;
+        if !signature.ok() {
+            return Err(Why::NotUploaded);
+        }
         let setup = self.folder.join(&name);
         if sha256(&setup).as_ref() != Some(&wanted) {
             let part = self
@@ -430,9 +447,19 @@ impl Worker {
                 return Err(if fetched { Why::Disk } else { why });
             }
         }
-        if !signed_alike(&setup) {
+        let signed = File::open(&setup).map_err(|_| Why::Disk).and_then(|file| {
+            update_sign::check(file, &signature.body, &name, version, &update_sign::keys()).map_err(
+                |refused| {
+                    crate::report::trouble(&format!(
+                        "The setup for Dryisle {version} was refused: {refused:?}"
+                    ));
+                    Why::Unsigned
+                },
+            )
+        });
+        if signed.is_err() || !signed_alike(&setup) {
             let _ = fs::remove_file(&setup);
-            return Err(Why::Unsigned);
+            return Err(signed.err().unwrap_or(Why::Unsigned));
         }
         Ok(setup)
     }
@@ -526,21 +553,36 @@ fn newest() -> Result<(Option<String>, bool), (u64, Option<u64>)> {
                         file.name == name && (file.state.is_empty() || file.state == "uploaded")
                     })
                 };
-                let setup = listed
-                    .tag_name
-                    .strip_prefix('v')
-                    .map(|version| Platform::Windows.package(version));
+                // Dryisle: its own setup's name (update_sign), told to isle-core's `newest` by the name it looks
+                // for; complete only with its checksum and its signature both up.
+                let version = listed.tag_name.strip_prefix('v');
+                let setup = version.map(update_sign::setup_name);
+                let as_isle = |name: &str| match version {
+                    Some(version) if Some(name) == setup.as_deref() => {
+                        Platform::Windows.package(version)
+                    }
+                    _ => name.to_owned(),
+                };
                 let assets = if complete {
                     setup
-                        .filter(|setup| done(setup) && done(&format!("{setup}.sha256")))
-                        .map(|name| vec![Asset { name }])
+                        .as_deref()
+                        .filter(|setup| {
+                            done(setup)
+                                && done(&format!("{setup}.sha256"))
+                                && done(&format!("{setup}.minisig"))
+                        })
+                        .map(|name| {
+                            vec![Asset {
+                                name: as_isle(name),
+                            }]
+                        })
                         .unwrap_or_default()
                 } else {
                     listed
                         .assets
                         .iter()
                         .map(|file| Asset {
-                            name: file.name.clone(),
+                            name: as_isle(&file.name),
                         })
                         .collect()
                 };

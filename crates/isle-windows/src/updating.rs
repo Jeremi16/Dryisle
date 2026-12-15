@@ -10,7 +10,8 @@ pub enum Why {
     NotUploaded,
     /// What came is not what was published (its SHA-256 differs), twice.
     Damaged,
-    /// Not signed by the publisher this Isle is signed by.
+    /// Not signed by the publisher this Isle is signed by. Dryisle (plan/07): or not signed with Dryisle's minisign
+    /// key, for this file and version (update_sign).
     Unsigned,
     /// The download could not be written (the disk full, the folder locked).
     Disk,
@@ -27,7 +28,7 @@ impl Why {
             Why::NotUploaded => "That version isn\u{2019}t all on GitHub yet. Try again in a while",
             Why::Damaged => "The download didn\u{2019}t come through whole. Try again",
             Why::Unsigned => {
-                "The download isn\u{2019}t signed by Isle\u{2019}s publisher. Nothing was installed"
+                "The download isn\u{2019}t signed with Dryisle\u{2019}s key. Nothing was installed"
             }
             Why::Disk => "Isle couldn\u{2019}t save the download. Free some space, then try again",
             Why::Setup => "The setup stopped before it finished. Nothing was changed; try again",
