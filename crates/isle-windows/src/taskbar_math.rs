@@ -103,27 +103,19 @@ pub fn edge_of(bar: &Rect, monitor: &Rect) -> Edge {
     }
 }
 
-/// Where in the taskbar the pill goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Where in the taskbar the pill goes (Settings' `taskbar.position`: "near_tray", "center", "left").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Position {
     /// In the free space right beside the tray (the clock), on its left.
     #[default]
+    #[serde(alias = "neartray", alias = "tray")]
     NearTray,
     /// In the free space nearest the taskbar's middle.
+    #[serde(alias = "centre")]
     Center,
     /// In the first free space from the left.
     Left,
-}
-
-impl Position {
-    pub fn parse(text: &str) -> Option<Position> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "neartray" | "near_tray" | "tray" => Some(Position::NearTray),
-            "center" | "centre" => Some(Position::Center),
-            "left" => Some(Position::Left),
-            _ => None,
-        }
-    }
 }
 
 /// The pill's size, as it would like it, in physical pixels.
@@ -288,6 +280,15 @@ pub fn pill_centre(slot: &Rect, position: Position, width: f64) -> f64 {
         Position::Center => f64::from(slot.left + slot.right) / 2.0,
         Position::Left => f64::from(slot.left) + width / 2.0,
     }
+}
+
+/// The pill's middle `centre` moved `offset` pixels (Settings' `taskbar.offset_px`, right when positive), only as far
+/// as the pill, `width` wide, stays inside its slot: an offset never puts it over a taskbar button or the tray.
+pub fn offset_centre(slot: &Rect, centre: f64, width: f64, offset: f64) -> f64 {
+    let width = width.clamp(0.0, f64::from(slot.width().max(0)));
+    let low = f64::from(slot.left) + width / 2.0;
+    let high = f64::from(slot.right) - width / 2.0;
+    (centre + offset).clamp(low, high.max(low))
 }
 
 /// `centre` moved as little as needed for a shape `width` wide around it to stay on `display`, `margin` from its
@@ -546,11 +547,29 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_moves_the_pill_only_within_its_slot() {
+        let slot = Rect::new(1000, 1040, 1400, 1080);
+        let centre = pill_centre(&slot, Position::Center, 100.0);
+        assert_eq!(offset_centre(&slot, centre, 100.0, 0.0), 1200.0);
+        assert_eq!(offset_centre(&slot, centre, 100.0, 40.0), 1240.0);
+        assert_eq!(offset_centre(&slot, centre, 100.0, -40.0), 1160.0);
+        // Never past the slot's ends: near the tray, further right stays where it is.
+        let near = pill_centre(&slot, Position::NearTray, 100.0);
+        assert_eq!(offset_centre(&slot, near, 100.0, 60.0), 1350.0);
+        assert_eq!(offset_centre(&slot, near, 100.0, -1000.0), 1050.0);
+        // A pill as wide as the slot doesn't move.
+        assert_eq!(offset_centre(&slot, centre, 400.0, 30.0), 1200.0);
+    }
+
+    #[test]
     fn positions_read_from_their_names() {
-        assert_eq!(Position::parse(" Center "), Some(Position::Center));
-        assert_eq!(Position::parse("near_tray"), Some(Position::NearTray));
-        assert_eq!(Position::parse("left"), Some(Position::Left));
-        assert_eq!(Position::parse("middle"), None);
+        let read = |text: &str| serde_json::from_str::<Position>(text).ok();
+        assert_eq!(read(r#""center""#), Some(Position::Center));
+        assert_eq!(read(r#""centre""#), Some(Position::Center));
+        assert_eq!(read(r#""near_tray""#), Some(Position::NearTray));
+        assert_eq!(read(r#""neartray""#), Some(Position::NearTray));
+        assert_eq!(read(r#""left""#), Some(Position::Left));
+        assert_eq!(read(r#""middle""#), None);
         assert_eq!(Edge::from_abe(3), Some(Edge::Bottom));
         assert_eq!(Edge::from_abe(9), None);
     }

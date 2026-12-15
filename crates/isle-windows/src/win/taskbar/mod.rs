@@ -20,6 +20,7 @@ pub mod flyouts;
 mod follow;
 mod look;
 pub mod outside;
+mod settings;
 
 pub use flyouts::{FLYOUT_MESSAGE, FLYOUT_TIMER};
 pub use follow::RAISE_TIMER;
@@ -61,9 +62,8 @@ use crate::taskbar_math::{Edge, Position, Rect, Slot, Want, slot};
 use probe::{PRIMARY_CLASS, SECONDARY_CLASS, Seen};
 use uia::Uia;
 
-/// The pill's room in the taskbar, in CSS pixels: the widest the closed island may get there (it takes what it needs
-/// of it, dock.rs), the least (the time alone), and the space kept around it.
-const WIDTH: i32 = 400;
+/// The pill's room in the taskbar, in CSS pixels: the least (the time alone), and the space kept around it. The
+/// widest the closed island may get there (it takes what it needs of it, dock.rs) is Settings' `taskbar.max_width`.
 const MIN_WIDTH: i32 = 96;
 const MARGIN: i32 = 8;
 
@@ -108,35 +108,36 @@ pub type Listener = Box<dyn FnMut(&[Placed]) + Send>;
 /// The last slots told, for the island's thread.
 static LATEST: Mutex<Vec<Placed>> = Mutex::new(Vec::new());
 
-/// Where the pill goes as picked in the pill's menu, until Dryisle quits (Settings keeps it from phase 06).
-static PICKED: Mutex<Option<Position>> = Mutex::new(None);
+/// Where the pill goes and the widest it gets (CSS pixels), as Settings has them (`want`).
+static WANTED: Mutex<(Position, i32)> = Mutex::new((Position::NearTray, 320));
 
 /// The watcher's window and the island's, as numbers, for the other threads to post to.
 static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static ISLAND: AtomicIsize = AtomicIsize::new(0);
 
-/// A look asked for from another thread (the pill's menu picked another position).
+/// A look asked for from another thread (Settings changed the position or the widest pill).
 const LOOK_MESSAGE: u32 = WM_APP + 1;
 
-/// Where in the taskbar the pill goes: as picked in its menu, else DRYISLE_SLOT_POSITION=near_tray|center|left,
-/// until Settings has it (phase 06).
+/// Where in the taskbar the pill goes, as Settings has it (`taskbar.position`).
 pub fn position() -> Position {
-    if let Some(picked) = PICKED.lock().ok().and_then(|picked| *picked) {
-        return picked;
-    }
-    std::env::var("DRYISLE_SLOT_POSITION")
-        .ok()
-        .and_then(|text| Position::parse(&text))
-        .unwrap_or_default()
+    WANTED.lock().map(|wanted| wanted.0).unwrap_or_default()
 }
 
-/// The pill's menu picked `position`: the watcher looks again with it.
-pub fn set_position(position: Position) {
-    if let Ok(mut picked) = PICKED.lock() {
-        *picked = Some(position);
-    }
+/// The widest the closed pill gets in the taskbar, in CSS pixels (`taskbar.max_width`).
+fn width() -> i32 {
+    WANTED.lock().map(|wanted| wanted.1).unwrap_or(320)
+}
+
+/// Settings' position and widest pill (at the start, and each time they change): the watcher looks again with them
+/// (within its 150 ms), and the island hears the new slots.
+pub fn want(position: Position, max_width: u32) {
+    let wanted = (position, max_width.min(i32::MAX as u32) as i32);
+    let changed = match WANTED.lock() {
+        Ok(mut now) => std::mem::replace(&mut *now, wanted) != wanted,
+        Err(_) => false,
+    };
     let watcher = WATCHER.load(Ordering::Relaxed);
-    if watcher != 0 {
+    if changed && watcher != 0 {
         let _ = unsafe {
             PostMessageW(
                 Some(HWND(watcher as *mut _)),
@@ -236,7 +237,8 @@ fn watch(position: Position, listener: Listener) {
     WATCHER.store(window.0 as isize, Ordering::Relaxed);
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     log.line(&format!(
-        "taskbar watcher started: position={position:?}, pill {WIDTH}/{MIN_WIDTH}/{MARGIN} css px"
+        "taskbar watcher started: position={position:?}, pill {}/{MIN_WIDTH}/{MARGIN} css px",
+        width()
     ));
     let apps_hook = hook(
         EVENT_OBJECT_SHOW,
@@ -374,7 +376,8 @@ impl Watch {
                 slot: taskbar
                     .shown
                     .then(|| {
-                        let want = Want::at_dpi(WIDTH, MIN_WIDTH, MARGIN, position(), taskbar.dpi);
+                        let want =
+                            Want::at_dpi(width(), MIN_WIDTH, MARGIN, position(), taskbar.dpi);
                         slot(&taskbar.bar, &want)
                     })
                     .flatten(),

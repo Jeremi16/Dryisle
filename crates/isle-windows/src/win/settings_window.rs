@@ -320,6 +320,11 @@ fn row_icon(key: Key) -> (&'static str, bool) {
         Key::Shape | Key::IslandMonitor | Key::ReserveTop | Key::SplitPills => {
             symbolic("isle-display-symbolic")
         }
+        // Dryisle: the taskbar's rows.
+        Key::TaskbarPlace | Key::TaskbarPosition | Key::TaskbarOffset | Key::TaskbarWidth => {
+            symbolic("isle-display-symbolic")
+        }
+        Key::TaskbarAutoHide => symbolic("isle-chevron-up-symbolic"),
         Key::UseSelection => symbolic("isle-text"),
         Key::ClockFormat
         | Key::ClockSeconds

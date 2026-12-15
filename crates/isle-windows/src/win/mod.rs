@@ -379,7 +379,10 @@ pub fn run() {
         APP.with(|slot| *slot.borrow_mut() = Some(app));
         with_app(|app| app.tick_clock());
         // Dryisle: the taskbar watcher; the island docks in the taskbar as it hears of a slot there.
-        with_app(|app| taskbar::start_for(app.island.hwnd));
+        with_app(|app| {
+            app.taskbar_start();
+            taskbar::start_for(app.island.hwnd);
+        });
         run_loop();
         // Quit (the tray's Quit, or the window gone): what is unsaved written, then all let go (the icon, the hot
         // keys, the hooks, the app bar: each by its own Drop).
@@ -920,7 +923,8 @@ fn show_menu(at: Option<POINT>) {
             app.settings.clone(),
             tray::starts_with_windows(),
             update,
-            taskbar::watching().then(taskbar::position),
+            (taskbar::watching() && app.settings.taskbar.in_taskbar())
+                .then_some(app.settings.taskbar.position),
         )
     }) else {
         return;
@@ -2386,7 +2390,7 @@ impl App {
                 self.settings.hide_in_fullscreen = !self.settings.hide_in_fullscreen
             }
             Choice::StartWithWindows => tray::set_starts_with_windows(!tray::starts_with_windows()),
-            Choice::Position(position) => taskbar::set_position(position),
+            Choice::Position(position) => self.settings.taskbar.position = position,
             Choice::Quit => {
                 // Settings closed as itself (where it was kept), what is unsaved written; then the island's
                 // window goes, and with it the loop (`run` lets the rest go).
@@ -2476,6 +2480,7 @@ impl App {
         self.follow_ticks();
         self.draw_settings();
         self.agents_adopted(&before);
+        self.taskbar_adopted(&before);
     }
 
     /// Downloads, checks and runs the newer version's setup (it closes this Isle and starts the new one).

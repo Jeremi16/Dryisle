@@ -87,6 +87,8 @@ mod swipe;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod taskbar_math;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod taskbar_settings;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod text_glow;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod timer;
