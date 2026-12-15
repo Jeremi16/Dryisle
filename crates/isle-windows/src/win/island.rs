@@ -61,6 +61,8 @@ use crate::spring::{GENTLE, ISLAND, Spring};
 
 /// The gear's icon (GEAR_ICON in widgets.js) and the nav's (expanded.js); how wide each of the header's parts is
 /// is `crate::header`'s, which fits them.
+/// Dryisle: how much lighter the closed pill shows under the pointer (white over it at this alpha).
+const HOVER_LIGHT: f64 = 0.07;
 const GEAR_ICON: f64 = header::GEAR_ICON;
 const TAB_ICON: f64 = header::TAB_ICON;
 /// A tab is 26 px tall, its icon 10 px in, its name 6 px from the icon; the tabs 2 px apart (`.isle-tab`,
@@ -448,6 +450,8 @@ pub struct Island {
     pub display: RECT,
     /// Dryisle: docked in a taskbar's slot on that display (super::taskbar::dock), or not (at the top, as Isle has it).
     pub dock: Option<Dock>,
+    /// Dryisle (phase 05): the pointer on the closed pill in the taskbar, which shows a little lighter.
+    pub hover_lit: bool,
     /// How far below the display's top it hangs, in pixels: under what other apps keep there (`hang`).
     below: i32,
     /// When it was last drawn, for the frame log.
@@ -615,6 +619,7 @@ impl Island {
             wash_rgb: None,
             lift: Lift::down(Instant::now()),
             dock: None,
+            hover_lit: false,
             closed_fx: ClosedFx::new(Instant::now()),
             animations: animations_on(),
             wheel_at: None,
@@ -2152,6 +2157,9 @@ impl Island {
         let see_through = self.see_through;
         let held = self.held;
         let pill_on_black = !glass && self.shape == Shape::Pill;
+        // Docked: the closed pill under the pointer a little lighter (not under a contrast theme: its colours stay
+        // as the theme has them).
+        let hover_lit = self.hover_lit && self.state == State::Closed && look::contrast().is_none();
         let scale = self.scale;
         let (_, _, _, bottom) = outline.bounds();
         let closed_height = self.closed_height();
@@ -2169,7 +2177,9 @@ impl Island {
         {
             self.alert_kept = Some(shown.clone());
         }
-        let wash = self.sync_wash(now);
+        // Docked under a contrast theme: no wash of the cover's colour behind the lyrics (plan/05).
+        let docked_contrast = self.dock.is_some() && look::contrast().is_some();
+        let wash = self.sync_wash(now).filter(|_| !docked_contrast);
         // What is on show can be clicked as soon as it shows (what is clicked is where it was drawn this frame),
         // but not while pages slide.
         let settled = self.switch.is_none();
@@ -2218,6 +2228,9 @@ impl Island {
                     let [r, g, b, a] = paint.fill;
                     let _ = paint::fill(context, &shape, color(r, g, b, a));
                 }
+            }
+            if hover_lit {
+                let _ = paint::fill(context, &shape, color(1.0, 1.0, 1.0, HOVER_LIGHT));
             }
             // Behind the lyrics, washed in the cover's colour.
             if let Some((tint, strength)) = wash {
@@ -2426,6 +2439,10 @@ impl Island {
         let away = self.state == State::Closed && (self.tucked || self.lift.away(now));
         self.place_bars(graphics, closed_at, closed_height * scale, open_shown, away)?;
         let lit = self.lit(holes, now);
+        // Docked, no light along an alert's edges under a contrast theme or with transparency effects off (plan/05).
+        let plain = self.dock.is_some()
+            && (look::contrast().is_some() || !(self.backdrop || self.see_through));
+        let lit = lit.filter(|_| !plain);
         self.light(graphics, &outline, lit);
         self.clip(&outline);
         self.dock_window(&outline);
@@ -3045,6 +3062,25 @@ impl Island {
         } else {
             std::borrow::Cow::Borrowed(settings)
         }
+    }
+
+    /// What the island is filled with now, for the log: the look, and how the glass shows (blurred, smoked with no
+    /// blur, or solid with transparency effects off).
+    pub fn backdrop_kind(&self) -> &'static str {
+        if look::contrast().is_some() {
+            return "contrast theme (solid, its colours)";
+        }
+        match (self.look.translucent(), self.backdrop, self.see_through) {
+            (false, ..) => "black (solid)",
+            (true, true, _) => "glass (blurred)",
+            (true, false, true) => "glass (no blur on this PC: smoked)",
+            (true, false, false) => "glass (solid: transparency effects or energy saver)",
+        }
+    }
+
+    /// The pointer on the closed pill or off it: lighter or not; whether that changed.
+    pub fn set_hover_lit(&mut self, lit: bool) -> bool {
+        std::mem::replace(&mut self.hover_lit, lit) != lit
     }
 
     /// Aims the dock's springs at the closed pill's place in its slot, or above the taskbar while open; at once

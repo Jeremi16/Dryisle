@@ -18,6 +18,7 @@
 pub mod dock;
 pub mod flyouts;
 mod follow;
+mod look;
 pub mod outside;
 
 pub use flyouts::{FLYOUT_MESSAGE, FLYOUT_TIMER};
@@ -290,6 +291,11 @@ fn with_watch(f: impl FnOnce(&mut Watch)) {
         // Called back while a look is under way (a message pumped by a call into Explorer): look again after it.
         Err(_) => soon(),
     });
+}
+
+/// A line in the log from the island's thread (which fill it uses, look.rs).
+pub fn note(text: &str) {
+    Log::open().line(text);
 }
 
 /// A line in the log from a hook's callback, unless a look is under way (it has the log then).

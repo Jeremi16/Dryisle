@@ -92,6 +92,14 @@ impl App {
         if self.island.dock.is_some() {
             self.island.tucked = false;
         }
+        // A taskbar too low for the pill (a small-buttons taskbar): put away as with no room (plan/05).
+        let pill = (crate::layout::PILL_HEIGHT * self.island.scale()).ceil() as i32;
+        if let Some(dock) = self.island.dock.as_mut()
+            && !dock.gone
+            && dock.slot.height() < pill
+        {
+            dock.full = true;
+        }
         was != self.island.dock.is_some()
     }
 
@@ -238,6 +246,7 @@ impl App {
                 }
             }
         }
+        self.follow_look();
         let hook =
             self.island.dock.is_some() && self.island.state == State::Open && !self.island.hidden;
         if hook != self.outside.is_some() {
