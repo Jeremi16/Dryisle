@@ -1,0 +1,171 @@
+name: Dryisle release
+
+# Dryisle (plan/07): Dryisle's setup for a version tag (v0.1.0), signed with Dryisle's minisign key, attached to a
+# DRAFT GitHub release. Nothing is published here: you look at the draft and publish it yourself, and only then
+# does any Dryisle see it (Dryisle's updater skips drafts). Run by hand, it only builds and signs the setup as a
+# workflow artifact.
+#
+# Needs, before the first tag (plan/07-packaging.md, "Hasil"):
+# - packaging/windows/minisign.pub with Dryisle's public key (the run stops if it has none);
+# - the secrets MINISIGN_KEY (the secret key file's whole text) and MINISIGN_PASSWORD (its password; empty for a
+#   key made with -W), in the repository or in its "release" environment.
+# Optional: the variable DRYISLE_UPDATER = true builds dryisle.exe with its updater (cargo feature `updater`),
+# only once its updates have been tried on Windows.
+#
+# The setup has no Authenticode signature (no code-signing certificate yet): Windows' SmartScreen warns once
+# ("More info" -> "Run anyway"), and the release has no identity package (no notifications or calendars).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dryisle-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.repository == 'Jeremi16/Dryisle'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$version\"" crates/isle-windows/Cargo.toml ||
+            { echo "crates/isle-windows/Cargo.toml is not at $version"; exit 1; }
+          grep -q "^## \[$version\]" CHANGELOG-DRYISLE.md ||
+            { echo "CHANGELOG-DRYISLE.md has no \"## [$version]\" heading"; exit 1; }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        shell: bash
+        env:
+          UPDATER: ${{ vars.DRYISLE_UPDATER == 'true' && '--features updater' || '' }}
+        run: cargo build --release --locked -p isle-windows --target x86_64-pc-windows-msvc $UPDATER
+      # Windows has no Visual C++ runtime of its own: a program that asks for its DLLs does not start on a PC where
+      # no other program installed them, though it starts here, where Visual Studio is.
+      - name: Check the program carries the C runtime
+        shell: pwsh
+        run: |
+          $bytes = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target\x86_64-pc-windows-msvc\release\dryisle.exe"))
+          foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
+            if ($bytes.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+              Write-Error "dryisle.exe needs $dll, which Windows does not have: build it with +crt-static (.cargo/config.toml)"; exit 1
+            }
+          }
+      # Named as crates/isle-windows/src/update_sign.rs's setup_name names it, which Dryisle's updater downloads.
+      - name: Make the setup
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path crates\isle-windows\Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+          choco upgrade innosetup --version 6.7.1 -y --no-progress --allow-downgrade
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { Write-Error 'ISCC.exe not found'; exit 1 }
+          & $iscc "/DVersion=$version" "/DSource=$PWD\target\x86_64-pc-windows-msvc\release" packaging\windows\dryisle.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Move-Item "packaging\windows\dryisle-$version-windows-x64-setup.exe" dist\
+      # Taken of the setup as it is published: the updater checks the download against it, then its signature.
+      - name: Checksum the setup
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\dryisle-*-windows-x64-setup.exe | Select-Object -First 1
+          if (-not $setup) { Write-Error 'No setup in dist'; exit 1 }
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Out-File -Encoding ascii -NoNewline "$($setup.FullName).sha256"
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dryisle-windows-unsigned
+          path: dist/*
+          if-no-files-found: error
+
+  # Signed apart from the build, on Linux, so the secret key never reaches the job that runs the build's code.
+  sign:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dryisle-windows-unsigned
+          path: dist
+      - name: Install minisign
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign
+      - name: Check there is a public key
+        run: |
+          grep -Ev '^[[:space:]]*(#|untrusted comment:|$)' packaging/windows/minisign.pub > keys.txt || true
+          if [ ! -s keys.txt ]; then
+            echo "packaging/windows/minisign.pub has no key: add Dryisle's public key first (plan/07-packaging.md)"
+            exit 1
+          fi
+      - name: Sign the setup
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          if [ -z "$MINISIGN_KEY" ]; then echo "The secret MINISIGN_KEY is not set"; exit 1; fi
+          setup="$(ls dist/dryisle-*-windows-x64-setup.exe)"
+          name="$(basename "$setup")"
+          version="${name#dryisle-}"; version="${version%-windows-x64-setup.exe}"
+          key="$RUNNER_TEMP/dryisle.key"
+          (umask 077; printf '%s\n' "$MINISIGN_KEY" > "$key")
+          # The trusted comment, which the signature covers: Dryisle's updater refuses a setup signed for another
+          # file or version (update_sign::trusted_comment).
+          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$key" -m "$setup" -t "file:$name version:$version"
+          rm -f "$key"
+          echo "name=$name" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_ENV"
+      # The signature checked as Dryisle checks it, against the public keys it carries; then a changed setup and a
+      # setup signed with another key, which must both be refused.
+      - name: Check the signature
+        run: |
+          setup="dist/$name"
+          verifies() { while read -r pub; do minisign -Vq -P "$pub" -m "$1" -x "$2" && return 0; done < keys.txt; return 1; }
+          verifies "$setup" "$setup.minisig" || { echo "The signature does not verify with minisign.pub"; exit 1; }
+          comment="$(while read -r pub; do minisign -VQ -P "$pub" -m "$setup" -x "$setup.minisig" 2>/dev/null && break; done < keys.txt)"
+          [ "$comment" = "file:$name version:$version" ] || { echo "Trusted comment is \"$comment\""; exit 1; }
+          bad="$RUNNER_TEMP/changed.exe"
+          cp "$setup" "$bad"; printf 'x' >> "$bad"
+          if verifies "$bad" "$setup.minisig"; then echo "A changed setup still verifies"; exit 1; fi
+          minisign -G -W -p "$RUNNER_TEMP/other.pub" -s "$RUNNER_TEMP/other.key" >/dev/null
+          cp "$setup" "$RUNNER_TEMP/other.exe"
+          minisign -S -s "$RUNNER_TEMP/other.key" -m "$RUNNER_TEMP/other.exe" -t "file:$name version:$version"
+          if verifies "$RUNNER_TEMP/other.exe" "$RUNNER_TEMP/other.exe.minisig"; then
+            echo "A setup signed with another key verifies"; exit 1
+          fi
+          rm -f "$RUNNER_TEMP/other.key"
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dryisle-windows
+          path: dist/*
+          if-no-files-found: error
+      # A draft only: you publish it yourself on GitHub once you've looked at it. The checksum and the signature go
+      # up before the setup, as the updater offers a setup only once all three are there.
+      - name: Attach to a draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            awk -v v="${tag#v}" 'index($0, "## [" v "]") == 1 {on = 1; next} /^## \[/ {on = 0} on' CHANGELOG-DRYISLE.md > notes.md
+            prerelease=""
+            case "$tag" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$tag" --draft $prerelease --title "Dryisle ${tag#v}" --notes-file notes.md
+          fi
+          gh release upload "$tag" "dist/$name.sha256" "dist/$name.minisig" --clobber
+          gh release upload "$tag" "dist/$name" --clobber

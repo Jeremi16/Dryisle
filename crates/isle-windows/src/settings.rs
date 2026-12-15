@@ -916,6 +916,8 @@ mod tests {
         );
     }
 
+    // Dryisle: Unix's permissions only, so the tests build on Windows too (Dryisle's CI runs them there).
+    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_never_saved_over() {
         use std::os::unix::fs::PermissionsExt;

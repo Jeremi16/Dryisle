@@ -23,6 +23,7 @@ httparse.workspace = true
 md5.workspace = true
 qrcode.workspace = true
 subtle.workspace = true
+minisign-verify = "0.3.2"
 
 # Everything that draws or talks to Windows; on Linux only the parts that are sums are built (and tested).
 [target.'cfg(windows)'.dependencies]

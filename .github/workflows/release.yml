@@ -33,7 +33,7 @@ jobs:
   # by hand, the ones asked for.
   plan:
     # Dryisle: Isle's release; every other job waits for this one, so none runs outside Isle's repository.
-    # Dryisle's own release workflow comes in plan phase 07.
+    # Dryisle's own release workflow is .github/workflows/dryisle-release.yml.
     if: github.repository == 'zickrian/isle'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

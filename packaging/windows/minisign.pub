@@ -1,0 +1,8 @@
+# Dryisle's update keys (minisign, Ed25519): one public key a line, as `minisign -G` writes it after its
+# "untrusted comment:" line. Built into dryisle.exe (src/update_sign.rs): an update is installed only when its
+# setup's .minisig verifies with one of these. The release workflow signs with the secret key (GitHub secret
+# MINISIGN_KEY) and checks the signature against this file.
+#
+# Rotating: add the new key on a line of its own and release with both; drop the old one a release later.
+#
+# None yet: until a key is here, every update is refused and the release workflow stops before publishing.

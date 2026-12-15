@@ -95,6 +95,8 @@ mod timer;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod toast;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod update_sign;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod updating;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod usage;
