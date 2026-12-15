@@ -205,6 +205,13 @@ pub enum Key {
     /// Where updating stands, with its button (Update, Check now, Try again); and the bug report, copied.
     Update,
     BugReport,
+    /// Dryisle (plan/06): in the taskbar or at the top of the screen, and in the taskbar: where, moved by hand, how
+    /// wide at most, and hidden with an auto-hidden taskbar.
+    TaskbarPlace,
+    TaskbarPosition,
+    TaskbarOffset,
+    TaskbarWidth,
+    TaskbarAutoHide,
 }
 
 /// What Settings says that is not a setting, as Isle last noted it (`note`): where updating stands and the time it is
@@ -959,12 +966,77 @@ pub enum Value {
 /// The groups of `section`, as they are with `settings` (glass's tint only while the island is glass).
 pub fn groups(section: Section, settings: &Settings) -> Vec<Group> {
     let mut groups = listed(section, settings);
+    if section == Section::Island {
+        taskbar_groups(&mut groups, settings);
+    }
     // The clipboard's groups after the Pages' shortcuts.
     if section == Section::Pages {
         let at = groups.len().min(2);
         groups.splice(at..at, clipboard(settings));
     }
     groups
+}
+
+/// Rows that only mean something with the island at the top of the screen: its shape (in the taskbar it is always
+/// a pill), the strip kept for it, and auto-hide (the taskbar's own auto-hide puts the pill away instead).
+const TOP_ONLY: [Key; 7] = [
+    Key::Shape,
+    Key::SplitPills,
+    Key::ReserveTop,
+    Key::TopBar,
+    Key::AutoHide,
+    Key::AutoHideDelay,
+    Key::SmallTab,
+];
+
+/// Dryisle: the Taskbar group first on the Island page, and in the taskbar, the rows for the top left out.
+fn taskbar_groups(groups: &mut Vec<Group>, settings: &Settings) {
+    let taskbar = &settings.taskbar;
+    let mut rows = vec![Row {
+        key: Key::TaskbarPlace,
+        title: "Where the island is",
+        subtitle: "In the taskbar as a pill, or at the top of the screen",
+        control: Control::Choice(&["In the taskbar", "Top of the screen"]),
+    }];
+    if taskbar.in_taskbar() {
+        rows.extend([
+            Row {
+                key: Key::TaskbarPosition,
+                title: "Position",
+                subtitle: "Where in the taskbar\u{2019}s free space the pill goes",
+                control: Control::Choice(&crate::taskbar_settings::POSITION_NAMES),
+            },
+            Row {
+                key: Key::TaskbarOffset,
+                title: "Nudge",
+                subtitle: "Move the pill a little; it never covers a taskbar button",
+                control: Control::Choice(&crate::taskbar_settings::OFFSET_NAMES),
+            },
+            Row {
+                key: Key::TaskbarWidth,
+                title: "Widest",
+                subtitle: "How wide the closed pill may get in the taskbar",
+                control: Control::Choice(&crate::taskbar_settings::WIDTH_NAMES),
+            },
+            Row {
+                key: Key::TaskbarAutoHide,
+                title: "Hide with the taskbar",
+                subtitle: "While the taskbar hides itself, the pill hides too",
+                control: Control::Switch,
+            },
+        ]);
+        for group in groups.iter_mut() {
+            group.rows.retain(|row| !TOP_ONLY.contains(&row.key));
+        }
+        groups.retain(|group| !group.rows.is_empty());
+    }
+    groups.insert(
+        0,
+        Group {
+            title: "Taskbar",
+            rows,
+        },
+    );
 }
 
 fn listed(section: Section, settings: &Settings) -> Vec<Group> {
@@ -1761,6 +1833,20 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         Key::HideInFullscreen => Value::On(settings.hide_in_fullscreen),
         Key::StartWithWindows => Value::On(starts_with_windows),
         Key::CheckUpdates => Value::On(settings.check_updates),
+        Key::TaskbarPlace => Value::Chosen(usize::from(settings.taskbar.fallback_notch)),
+        Key::TaskbarPosition => Value::Chosen(
+            crate::taskbar_settings::POSITIONS
+                .iter()
+                .position(|&p| p == settings.taskbar.position)
+                .unwrap_or(0),
+        ),
+        Key::TaskbarOffset => Value::Chosen(crate::taskbar_settings::nearest_offset(
+            settings.taskbar.offset_px,
+        )),
+        Key::TaskbarWidth => Value::Chosen(crate::taskbar_settings::nearest_width(
+            settings.taskbar.max_width,
+        )),
+        Key::TaskbarAutoHide => Value::On(settings.taskbar.hide_with_autohide),
         Key::EventAlerts => Value::On(settings.event_alerts),
         // A number set by hand shows as the nearest choice.
         Key::EventAlertMinutes => Value::Chosen(
@@ -1925,6 +2011,20 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         }
         (Key::HideInFullscreen, Value::On(on)) => next.hide_in_fullscreen = on,
         (Key::CheckUpdates, Value::On(on)) => next.check_updates = on,
+        (Key::TaskbarPlace, Value::Chosen(i)) => next.taskbar.fallback_notch = i == 1,
+        (Key::TaskbarPosition, Value::Chosen(i)) => {
+            let positions = crate::taskbar_settings::POSITIONS;
+            next.taskbar.position = positions[i.min(positions.len() - 1)];
+        }
+        (Key::TaskbarOffset, Value::Chosen(i)) => {
+            let offsets = crate::taskbar_settings::OFFSETS;
+            next.taskbar.offset_px = offsets[i.min(offsets.len() - 1)];
+        }
+        (Key::TaskbarWidth, Value::Chosen(i)) => {
+            let widths = crate::taskbar_settings::WIDTHS;
+            next.taskbar.max_width = widths[i.min(widths.len() - 1)];
+        }
+        (Key::TaskbarAutoHide, Value::On(on)) => next.taskbar.hide_with_autohide = on,
         (Key::EventAlerts, Value::On(on)) => next.event_alerts = on,
         (Key::EventAlertMinutes, Value::Chosen(i)) => {
             next.event_alert_minutes = EVENT_ALERT_MINUTES[i.min(EVENT_ALERT_MINUTES.len() - 1)];
@@ -2065,7 +2165,8 @@ mod tests {
 
     #[test]
     fn the_look_and_notifications_switches_map_to_their_settings() {
-        let settings = Settings::default();
+        // Dryisle: Isle's rows as Isle has them, with the island at the top (in the taskbar, Shape is left out).
+        let settings = at_the_top(Settings::default());
         assert_eq!(
             value(Key::TallNotificationsFit, &settings, false),
             Value::On(true)
@@ -2644,15 +2745,98 @@ mod tests {
         );
     }
 
+    /// Dryisle: `settings` with the island at the top of the screen, where Isle's own rows all show.
+    fn at_the_top(mut settings: Settings) -> Settings {
+        settings.taskbar.fallback_notch = true;
+        settings
+    }
+
+    #[test]
+    fn the_taskbar_group_comes_first_and_hides_the_rows_for_the_top() {
+        let keys = |settings: &Settings| -> Vec<Key> {
+            groups(Section::Island, settings)
+                .into_iter()
+                .flat_map(|g| g.rows)
+                .map(|r| r.key)
+                .collect()
+        };
+        let taskbar = groups(Section::Island, &Settings::default());
+        assert_eq!(taskbar[0].title, "Taskbar");
+        assert_eq!(
+            taskbar[0].rows.iter().map(|r| r.key).collect::<Vec<_>>(),
+            [
+                Key::TaskbarPlace,
+                Key::TaskbarPosition,
+                Key::TaskbarOffset,
+                Key::TaskbarWidth,
+                Key::TaskbarAutoHide
+            ]
+        );
+        let shown = Settings {
+            reserve_top: true,
+            auto_hide: AutoHide::Always,
+            shape: Shape::Pill,
+            ..Settings::default()
+        };
+        let docked = keys(&shown);
+        assert!(TOP_ONLY.iter().all(|key| !docked.contains(key)));
+        assert!(docked.contains(&Key::IslandMonitor) && docked.contains(&Key::Look));
+        // At the top: only the choice to come back, and Isle's rows all there.
+        let top = keys(&at_the_top(shown));
+        assert_eq!(top[0], Key::TaskbarPlace);
+        assert!(!top.contains(&Key::TaskbarPosition));
+        assert!(TOP_ONLY.iter().all(|key| top.contains(key)));
+    }
+
+    #[test]
+    fn the_taskbar_rows_set_their_settings() {
+        use crate::taskbar_math::Position;
+        let settings = Settings::default();
+        assert_eq!(value(Key::TaskbarPlace, &settings, false), Value::Chosen(0));
+        assert!(
+            set(&settings, Key::TaskbarPlace, Value::Chosen(1))
+                .taskbar
+                .fallback_notch
+        );
+        assert_eq!(
+            set(&settings, Key::TaskbarPosition, Value::Chosen(1))
+                .taskbar
+                .position,
+            Position::Center
+        );
+        assert_eq!(
+            value(Key::TaskbarOffset, &settings, false),
+            Value::Chosen(4)
+        );
+        assert_eq!(
+            set(&settings, Key::TaskbarOffset, Value::Chosen(0))
+                .taskbar
+                .offset_px,
+            -64
+        );
+        assert_eq!(value(Key::TaskbarWidth, &settings, false), Value::Chosen(3));
+        assert_eq!(
+            set(&settings, Key::TaskbarWidth, Value::Chosen(9))
+                .taskbar
+                .max_width,
+            400
+        );
+        assert!(
+            !set(&settings, Key::TaskbarAutoHide, Value::On(false))
+                .taskbar
+                .hide_with_autohide
+        );
+    }
+
     #[test]
     fn the_top_bar_only_with_its_own_space_right_after_it() {
         let rows = |reserve_top| {
             groups(
                 Section::Island,
-                &Settings {
+                &at_the_top(Settings {
                     reserve_top,
                     ..Settings::default()
-                },
+                }),
             )
             .into_iter()
             .flat_map(|g| g.rows)
@@ -2822,7 +3006,7 @@ mod tests {
             clock_format: ClockFormat::Twelve,
             ..Settings::default()
         };
-        for settings in [Settings::default(), shown] {
+        for settings in [Settings::default(), at_the_top(shown.clone()), shown] {
             for section in SECTIONS {
                 for group in groups(section, &settings) {
                     for row in &group.rows {

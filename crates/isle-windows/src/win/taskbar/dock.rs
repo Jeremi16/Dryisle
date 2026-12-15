@@ -9,7 +9,9 @@
 //! springs: a slot that moves (an app opened) slides the pill there.
 
 use crate::spring::{GENTLE, ISLAND, Spring};
-use crate::taskbar_math::{Edge, Position, Rect, keep_on, pill_centre, rest_line, window_at};
+use crate::taskbar_math::{
+    Edge, Position, Rect, keep_on, offset_centre, pill_centre, rest_line, window_at,
+};
 
 use super::Placed;
 
@@ -33,6 +35,10 @@ pub struct Dock {
     pub hung: bool,
     pub full: bool,
     pub gone: bool,
+    /// Settings (plan/06): the pill moved by hand across its slot (screen pixels, right when positive), and kept
+    /// shown while the taskbar is auto-hidden and down (`taskbar.hide_with_autohide` off).
+    pub offset: f64,
+    pub keep_up: bool,
     /// The pill's middle across the screen, and the line the island rests on (`rest_line`), in screen pixels.
     centre: Spring,
     line: Spring,
@@ -57,6 +63,8 @@ impl Dock {
             hung: placed.hung,
             full: false,
             gone: false,
+            offset: 0.0,
+            keep_up: false,
             centre: Spring::new(0.0, GENTLE),
             line: Spring::new(0.0, ISLAND),
             aimed: false,
@@ -91,13 +99,18 @@ impl Dock {
     /// Whether the closed pill is put away (hidden): it has nowhere to be, or the taskbar isn't there to be in.
     /// Alerts and the open island still show, floating where the taskbar shows.
     pub fn stowed(&self) -> bool {
-        self.tucked || self.hung || self.full || self.gone
+        (self.tucked && !self.keep_up) || self.hung || self.full || self.gone
     }
 
     /// Aims the springs: the closed pill `closed` pixels wide and `pill` tall, open or not; at once when `jump`
     /// (animations off, or the first time).
     pub fn aim(&mut self, closed: f64, pill: f64, open: bool, scale: f64, jump: bool) {
-        let centre = pill_centre(&self.slot, self.position, closed);
+        let centre = offset_centre(
+            &self.slot,
+            pill_centre(&self.slot, self.position, closed),
+            closed,
+            self.offset,
+        );
         let line = rest_line(self.edge, &self.bar, pill, OPEN_GAP * scale, open);
         if jump || !self.aimed {
             self.centre.reset(centre);

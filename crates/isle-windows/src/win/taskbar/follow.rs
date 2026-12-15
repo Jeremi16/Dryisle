@@ -46,6 +46,10 @@ impl App {
     /// The dock for the island's display, as the watcher last saw its taskbar; whether the island went in or out
     /// of the taskbar (its shape and place to be made again).
     pub(in crate::win) fn pick_dock(&mut self) -> bool {
+        // Settings' "Top of the screen" (plan/06): never docked, the island as Isle has it.
+        if self.settings.taskbar.fallback_notch {
+            return self.island.dock.take().is_some();
+        }
         let display = self.island.display;
         let position = super::position();
         let all = super::latest();
@@ -88,9 +92,12 @@ impl App {
             // of Windows 11 doesn't use), the island stays at the top.
             (_, wanted) => self.island.dock = wanted.filter(|dock| !dock.guessed),
         }
-        // Docked, never tucked away by auto-hide (nothing to tuck it into).
-        if self.island.dock.is_some() {
+        // Docked, never tucked away by auto-hide (nothing to tuck it into); moved and kept up as Settings says.
+        let scale = self.island.scale();
+        if let Some(dock) = self.island.dock.as_mut() {
             self.island.tucked = false;
+            dock.offset = f64::from(self.settings.taskbar.offset_px) * scale;
+            dock.keep_up = !self.settings.taskbar.hide_with_autohide;
         }
         // A taskbar too low for the pill (a small-buttons taskbar): put away as with no room (plan/05).
         let pill = (crate::layout::PILL_HEIGHT * self.island.scale()).ceil() as i32;

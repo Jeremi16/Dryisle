@@ -237,6 +237,8 @@ pub struct Settings {
     pub bot_shape: String,
     pub bot_color: String,
     pub bot_glow: String,
+    /// Dryisle: the taskbar's own settings (plan/06), under "taskbar".
+    pub taskbar: crate::taskbar_settings::TaskbarSettings,
     /// What another Isle saved that this one doesn't know (a newer one's settings, an older one's AIs Isle on
     /// Windows no longer asks): kept, and written back as it was.
     #[serde(flatten)]
@@ -338,6 +340,7 @@ impl Default for Settings {
             bot_shape: "circle".into(),
             bot_color: "cloud".into(),
             bot_glow: "match".into(),
+            taskbar: Default::default(),
             newer: serde_json::Map::new(),
         }
     }
@@ -366,6 +369,7 @@ impl Settings {
         // 50 to 99 and 50 to 100, the second never before the first (the schema's ranges, prefs.js).
         settings.usage_warn = settings.usage_warn.clamp(50, 99);
         settings.usage_critical = settings.usage_critical.clamp(settings.usage_warn, 100);
+        settings.taskbar = settings.taskbar.kept_in_range();
         // One Isle on Windows doesn't ask (an older Isle's pick) is Automatic, as any value this Isle can't read.
         if !isle_assistant::provider::Provider::from_id(&settings.voice_provider)
             .is_some_and(crate::ai::runs_here)
